@@ -1,0 +1,10 @@
+# Never upload local secrets, build caches, or QA/research dumps
+.env
+.env.local
+.env.*.local
+node_modules
+.next
+qa
+research
+.git
+.vercel

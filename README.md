@@ -1,0 +1,75 @@
+# Knight Frank Global Investment Portal
+
+Working prototype I built for the **Knight Frank AI Intern Technical Challenge**. It's designed for institutional real estate investors (sovereign wealth funds, family offices, private equity, REITs, and UHNW buyers) to screen, compare, and underwrite global commercial real estate opportunities without feeling like a residential listing site.
+
+- **Live prototype:** https://knight-frank-global-portal.vercel.app
+- **Demo logins (pre-filled on screen):**
+  - **Investor (`/`):** `investor@meridian-sovereign.partners` / `Meridian-2026`
+  - **Partner Admin (`/admin`):** `partner@knightfrank.com` / `KF-Desk-2026`
+
+*(Disclosure: all 63 properties, tenants, rent rolls, climate projections, partner profiles, and Meridian Sovereign Partners data are illustrative sample data.)*
+
+---
+
+## Running It Locally
+
+I'd recommend running the production build if you're testing locally so Next.js doesn't cold-compile pages on first click:
+
+```bash
+npm install
+npm run build
+npm run start -- -p 3200
+```
+
+Then open **`http://localhost:3200`** (desktop `1440×900` looks best, though tablet and mobile work cleanly too). If you want hot reload while poking around the code, just run `npm run dev`.
+
+---
+
+## Turning On Live Gemini AI (Optional)
+
+The portal works out of the box even with no API key because every AI route has a deterministic offline fallback. If you want to test the live Google Gemini layer locally:
+
+1. Grab a free key from Google AI Studio (`https://aistudio.google.com/apikey`).
+2. Copy `.env.example` to `.env.local` (gitignored, server-only):
+   ```env
+   GEMINI_API_KEY=your_google_ai_studio_key
+   GEMINI_MODEL=gemini-3.5-flash-lite
+   ```
+3. Rebuild and restart (`npm run build && npm run start -- -p 3200`).
+
+With a key set, **Knight Frank Advisor AI (`⌘K`)** uses Gemini function calling over the local filter engine, audits every number against computed TypeScript fact packs, and tracks session cost/latency in Private Office. **Convene IC** streams all three Investment Committee voices (ending with a Zod-validated JSON verdict), and **Reverse Underwriting** adds a grounded one-line summary. Without a key, or if the API times out, everything falls back quietly to the local engine with identical filtering and math.
+
+---
+
+## Quick Verification Commands
+
+```bash
+npm run verify:ai                                                              # 22 local checks (brief prompts, climate, DCF, grounding, edge cases)
+VERIFY_LIVE_URL=https://knight-frank-global-portal.vercel.app npm run verify:ai # + 4 live production API parity checks (26 total)
+npx tsc --noEmit                                                               # Strict TypeScript check (0 errors)
+npm run build                                                                  # Full Next.js production build
+```
+
+---
+
+## What's Inside
+
+- **`/` (Login):** Split-screen arrival with Knight Frank branding, pre-filled institutional demo credentials, and an interactive WebGL Blueprint X-Ray plate.
+- **`/atlas` (Global Landing):** Scroll-linked Day to Dusk architectural hero, **The Capital Atlas** (all 8 global regions alongside an interactive 3D Three.js globe with SVG fallback), **Seven Sectors** expanding monoliths, and a hover-locked **Mandate Ribbon**.
+- **`/portal` (63-Asset Opportunities Portal):** Pivot across Region, Country, City, and Asset Class in place without ever going back home, with real browser Back/Forward history (`pushState`/`popstate`), inline search, `Plates / Ledger / Atlas` views, a 7-currency Refine drawer (`GBP`, `EUR`, `USD`, `AED`, `SGD`, `AUD`, `CHF`), and tailored Mandate Recommendations.
+- **Knight Frank Advisor AI (`⌘K`):** Conversational search with live tool calling, removable filter pills, transparent near-miss exclusions, automatic Comparison Matrix launch on compare queries, and layering right over the comparison table.
+- **Property Dossier (`?asset=<id>`):**
+  - Dual-mode WebGL2 loupe (**Structure** Blueprint X-Ray + **Climate 2050** flood/heat/EPC/CRREM view)
+  - **Convene IC**: 3-voice streaming Investment Committee debate + downloadable 1-page IC Memo PDF
+  - **Reverse Underwriting**: 10-year DCF target pricing, sensitivity grid, and one-click pre-filled indicative offer enquiry on off-mandate assets
+  - **Server-signed NDA & A4 IM PDF**: DOM-redacted rent rolls unlocked via an HMAC-signed `HttpOnly; Secure` cookie, plus on-the-fly 3-page branded IM PDFs
+- **Private Office (`MS`):** Editable client mandate (regions, countries, sectors, strategies, target yield, min/max lot size), Meridian's owned portfolio with lease-expiry chart, recommendations, activity ledger, and Reset Demo.
+- **`/admin` (Partner Admin Desk):** Role-separated Knight Frank partner login with live listing publishing, compressed image uploads, custom PDF IM serving, NDA toggles, and archive/restore controls synced into search and AI.
+
+---
+
+## Other Docs
+
+- [TECHNICAL_NOTE.md](./TECHNICAL_NOTE.md) — Architecture, standout stretch features, AI workflow notes, and what I'd build next for production.
+- [DESIGN_ARCHITECTURE.md](./DESIGN_ARCHITECTURE.md) — Visual direction, palette, typography, and motion choices.
+- [DEMO_SCRIPT.md](./DEMO_SCRIPT.md) — My 10-minute walkthrough script for the live presentation.

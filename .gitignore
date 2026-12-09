@@ -1,0 +1,25 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# Next.js build output
+/.next/
+/out/
+
+# Environment variables 
+.env
+.env.local
+.env.*.local
+
+# Local QA artifacts, Vercel link & research scratch
+/qa/
+/research/
+/.vercel/
+/AGENTS.md
+tsconfig.tsbuildinfo
+
+# Debug / OS
+npm-debug.log*
+.DS_Store
+Thumbs.db
