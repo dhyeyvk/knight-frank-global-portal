@@ -2,6 +2,7 @@
 
 import { useRef } from "react";
 import { motion, useMotionValue, useSpring } from "motion/react";
+import { usePortal } from "@/lib/store";
 
 export function Magnetic({
   children,
@@ -12,6 +13,7 @@ export function Magnetic({
   strength?: number;
   className?: string;
 }) {
+  const presentationMode = usePortal((s) => s.presentationMode);
   const ref = useRef<HTMLDivElement>(null);
   const x = useMotionValue(0);
   const y = useMotionValue(0);
@@ -19,7 +21,7 @@ export function Magnetic({
   const sy = useSpring(y, { stiffness: 260, damping: 20, mass: 0.4 });
 
   const onMove = (e: React.PointerEvent) => {
-    if (e.pointerType !== "mouse" || !ref.current) return;
+    if (presentationMode || e.pointerType !== "mouse" || !ref.current) return;
     const r = ref.current.getBoundingClientRect();
     const dx = e.clientX - (r.left + r.width / 2);
     const dy = e.clientY - (r.top + r.height / 2);

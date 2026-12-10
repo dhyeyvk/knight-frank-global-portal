@@ -19,8 +19,8 @@ const newsreader = Newsreader({
 });
 
 export const metadata: Metadata = {
-  title: "Knight Frank — Global Investment Portal",
-  description: "Knight Frank Private Office — Global Capital Markets.",
+  title: "Knight Frank | Global Investment Portal",
+  description: "Knight Frank Private Office | Global Capital Markets.",
   robots: { index: false, follow: false },
 };
 

@@ -8,7 +8,9 @@ import { useAssistant } from "@/lib/useAssistant";
 import { useBook } from "@/lib/repository";
 import { usePortal, useUI } from "@/lib/store";
 import { ADVISORY_PROMPTS, STARTER_SCREENS } from "@/lib/assistant/respond";
-import { clearConstraint, describe, runFilters, toQuery } from "@/lib/filters";
+import { clearConstraint, describe, runFilters, suggestRelaxations, toQuery } from "@/lib/filters";
+import { downloadShortlistBriefing } from "@/lib/briefing-pdf";
+import type { FilterState } from "@/lib/types";
 import { convert, money } from "@/lib/fx";
 import { pct } from "@/lib/format";
 import { formatGbpCost, formatLatency } from "@/lib/ai/pricing";
@@ -36,11 +38,18 @@ export function Dock() {
   const toggleShortlist = usePortal((s) => s.toggleShortlist);
   const toggleCompare = usePortal((s) => s.toggleCompare);
   const setCompare = usePortal((s) => s.setCompare);
+  const savedSearches = usePortal((s) => s.savedSearches ?? []);
+  const saveSearch = usePortal((s) => s.saveSearch);
+  const removeSavedSearch = usePortal((s) => s.removeSavedSearch);
+  const ackSavedSearch = usePortal((s) => s.ackSavedSearch);
+  const reporting = usePortal((s) => s.reporting);
+  const notify = useUI((s) => s.notify);
   const run = useAssistant();
 
   const [q, setQ] = useState("");
   const [thinking, setThinking] = useState(false);
   const [expandedTurns, setExpandedTurns] = useState<Record<string, boolean>>({});
+  const [workingOpen, setWorkingOpen] = useState<Record<string, boolean>>({});
   const input = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -94,28 +103,35 @@ export function Dock() {
     }
   };
 
-  const removeToken = (key: Parameters<typeof clearConstraint>[1]) => {
+  const applyFilterState = (f: FilterState, label?: string) => {
     const latest = thread[thread.length - 1]?.answer;
-    if (!latest) return;
-    const f = clearConstraint(latest.filters, key);
     const out = runFilters(live, f, { shortlist });
     const avgYield = out.results.length ? out.results.reduce((s, p) => s + p.niy, 0) / out.results.length : null;
     const totalValueGBP = out.results.reduce((s, p) => s + convert(p.askingPrice, p.currency, "GBP"), 0);
     setFilters(f);
-    replaceLastTurn({
-      ...latest,
-      filters: f,
-      tokens: describe(f),
-      results: out.results,
-      exclusions: out.exclusions,
-      avgYield,
-      totalValueGBP,
-      kind: out.results.length ? "results" : "empty",
-      answer: out.results.length
-        ? `Updated screen — ${out.results.length} ${out.results.length === 1 ? "asset matches" : "assets match"} (${avgYield ? pct(avgYield) : "—"} avg NIY).`
-        : "No asset matches the remaining filters.",
-    });
+    if (latest) {
+      replaceLastTurn({
+        ...latest,
+        filters: f,
+        tokens: describe(f),
+        results: out.results,
+        exclusions: out.exclusions,
+        relaxations: out.results.length ? [] : suggestRelaxations(live, f, { shortlist }),
+        avgYield,
+        totalValueGBP,
+        kind: out.results.length ? "results" : "empty",
+        answer: out.results.length
+          ? `${label ? `${label}: ` : ""}${out.results.length} ${out.results.length === 1 ? "asset qualifies" : "assets qualify"} (${avgYield ? pct(avgYield) : "—"} avg NIY).`
+          : "No exact matches for the remaining filters.",
+      });
+    }
     if (path !== "/portal") router.push(`/portal?${toQuery(f)}`);
+  };
+
+  const removeToken = (key: Parameters<typeof clearConstraint>[1]) => {
+    const latest = thread[thread.length - 1]?.answer;
+    if (!latest) return;
+    applyFilterState(clearConstraint(latest.filters, key));
   };
 
   const showCollapsedPill = !open && !dossierId;
@@ -136,7 +152,7 @@ export function Dock() {
                 onClick={() => setOpen(true)}
                 data-cursor="Ask"
                 className="group flex min-w-0 flex-1 items-center gap-3 rounded-full py-1.5 pl-1.5 pr-3 text-left transition-colors hover:bg-charcoal/[0.04]"
-                aria-label="Open Knight Frank Advisor AI (Command K)"
+                aria-label="Ask Knight Frank AI Advisor (Command K)"
               >
                 <Magnetic strength={0.28}>
                   <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white shadow-pill ring-1 ring-charcoal/[0.06]">
@@ -144,7 +160,7 @@ export function Dock() {
                   </span>
                 </Magnetic>
                 <span className="truncate text-[13.5px] font-medium text-charcoal/85 transition-colors group-hover:text-charcoal">
-                  {compareOpen ? "Ask Advisor AI about this comparison" : "Ask Knight Frank Advisor AI"}
+                  {compareOpen ? "Ask Knight Frank AI Advisor about this comparison" : "Ask Knight Frank AI Advisor"}
                 </span>
                 <span className="ml-auto hidden shrink-0 rounded-full border border-charcoal/15 bg-plaster px-2 py-0.5 text-[10.5px] font-medium text-stone-500 sm:inline">
                   ⌘K
@@ -154,7 +170,7 @@ export function Dock() {
               {!compareOpen && (
                 <div className="flex shrink-0 items-center gap-1.5 pr-0.5">
                   <PillButton variant="soft" size="sm" onClick={() => setOffice("saved")}>
-                    <span className="hidden sm:inline">Saved</span>
+                    <span className="text-[11px] sm:text-inherit">Saved</span>
                     <span className="tnum font-semibold">{activeShortlistCount}</span>
                   </PillButton>
                   <PillButton
@@ -162,7 +178,7 @@ export function Dock() {
                     size="sm"
                     onClick={() => (activeCompareCount >= 2 ? setCompareOpen(true) : setOffice("saved"))}
                   >
-                    <span className="hidden sm:inline">Compare</span>
+                    <span className="text-[11px] sm:text-inherit">Compare</span>
                     <span className="tnum font-semibold">{activeCompareCount}</span>
                   </PillButton>
                 </div>
@@ -186,7 +202,7 @@ export function Dock() {
             <motion.aside
               role="dialog"
               aria-modal
-              aria-label="Knight Frank Advisor AI"
+              aria-label="Ask Knight Frank AI Advisor"
               initial={{ x: "100%", opacity: 0.7 }}
               animate={{ x: 0, opacity: 1 }}
               exit={{ x: "100%", opacity: 0.7 }}
@@ -210,7 +226,7 @@ export function Dock() {
                     <KFMark size={16} tone="crimson" animate={thinking} />
                   </span>
                   <span className="serif text-[17px] font-medium tracking-[-0.015em] text-charcoal">
-                    Knight Frank Advisor AI
+                    Ask Knight Frank AI Advisor
                   </span>
                 </div>
 
@@ -260,6 +276,51 @@ export function Dock() {
                         </div>
                       </div>
 
+                      {savedSearches.length > 0 && (
+                        <div>
+                          <div className="label mb-2.5 text-stone-500">Saved alerts</div>
+                          <div className="space-y-2">
+                            {savedSearches.map((ss) => {
+                              const currentCount = runFilters(live, ss.filters, { shortlist }).results.length;
+                              const newMatches = Math.max(0, currentCount - ss.lastCount);
+                              return (
+                                <div
+                                  key={ss.id}
+                                  className="flex items-center justify-between gap-2 rounded-2xl border border-stone/75 bg-white px-3.5 py-2.5"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      ackSavedSearch(ss.id, currentCount);
+                                      submit(ss.query);
+                                    }}
+                                    className="min-w-0 flex-1 text-left"
+                                  >
+                                    <div className="flex items-center gap-2">
+                                      <span className="truncate text-[13px] font-medium text-charcoal">{ss.name}</span>
+                                      {newMatches > 0 && (
+                                        <span className="shrink-0 rounded-full bg-crimson px-2 py-0.5 text-[10px] font-medium text-white">
+                                          {newMatches} new match{newMatches === 1 ? "" : "es"}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] text-steel">{currentCount} matching now</div>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => removeSavedSearch(ss.id)}
+                                    aria-label="Delete saved alert"
+                                    className="px-1.5 text-[12px] text-stone-500 hover:text-crimson"
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
                       <div>
                         <div className="label mb-2.5 text-stone-500">Advisory</div>
                         <div className="flex flex-wrap gap-2">
@@ -268,6 +329,21 @@ export function Dock() {
                               {p}
                             </PillButton>
                           ))}
+                          {activeShortlistCount > 0 && (
+                            <PillButton
+                              variant="soft"
+                              size="sm"
+                              onClick={() => {
+                                const items = shortlist
+                                  .map((id) => byId.get(id))
+                                  .filter((p): p is NonNullable<typeof p> => !!p && !p.archived);
+                                downloadShortlistBriefing(items, reporting);
+                                notify("CIO Briefing PDF ready", `${items.length} shortlisted assets compiled.`);
+                              }}
+                            >
+                              Prepare CIO briefing PDF ({activeShortlistCount})
+                            </PillButton>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -296,7 +372,7 @@ export function Dock() {
                               <div className="flex items-center gap-2">
                                 <KFMark size={13} tone="crimson" />
                                 <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-stone-500">
-                                  Advisor AI
+                                  Knight Frank AI Advisor
                                 </span>
                               </div>
                               {turn.telemetry && (
@@ -391,7 +467,42 @@ export function Dock() {
                                 </div>
                               )}
 
-                              {(a.results.length > 0 || a.compareIds.length >= 2 || (a.kind === "lookup" && a.focus)) && (
+                              {a.results.length === 0 && a.relaxations && a.relaxations.length > 0 && (
+                                <div className="space-y-1.5 rounded-xl border border-stone/75 bg-plaster/65 p-3">
+                                  <div className="label text-[9.5px] text-stone-500">One-click alternatives</div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {a.relaxations.map((opt) => (
+                                      <PillButton
+                                        key={opt.label}
+                                        variant="surface"
+                                        size="xs"
+                                        onClick={() => applyFilterState(opt.filters, opt.label.split(" → ")[0])}
+                                      >
+                                        {opt.label}
+                                      </PillButton>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {a.working && a.working.sources.length > 0 && !turn.streaming && (
+                                <div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setWorkingOpen((prev) => ({ ...prev, [turn.id]: !prev[turn.id] }))}
+                                    className="text-[11px] font-medium text-stone-500 transition-colors hover:text-charcoal"
+                                  >
+                                    {workingOpen[turn.id] ? "Hide working" : "Show working"} | {a.working.checkedFigures} figures checked against property data
+                                  </button>
+                                  {workingOpen[turn.id] && (
+                                    <div className="mt-1.5 rounded-xl border border-stone/65 bg-plaster/55 px-3 py-2 text-[11px] leading-relaxed text-steel">
+                                      <span className="font-medium text-charcoal">Sources:</span> {a.working.sources.join(", ")}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {(a.results.length > 0 || a.compareIds.length >= 2 || (a.kind === "lookup" && a.focus) || a.tokens.length > 0) && (
                                 <div className="flex flex-wrap items-center gap-2 border-t border-stone/55 pt-3">
                                   {a.results.length > 0 && a.kind !== "lookup" && (
                                     <PillButton
@@ -405,6 +516,22 @@ export function Dock() {
                                       }}
                                     >
                                       View {a.results.length} on portal →
+                                    </PillButton>
+                                  )}
+                                  {a.tokens.length > 0 && a.kind !== "lookup" && (
+                                    <PillButton
+                                      variant="soft"
+                                      size="xs"
+                                      onClick={() => {
+                                        const label = a.tokens
+                                          .slice(0, 2)
+                                          .map((t) => t.label)
+                                          .join(" · ");
+                                        saveSearch(label || turn.query.slice(0, 36), turn.query, a.filters, a.results.length);
+                                        notify("Search alert saved", "New Admin listings matching this screen will trigger an alert.");
+                                      }}
+                                    >
+                                      Save alert
                                     </PillButton>
                                   )}
                                   {a.compareIds.length >= 2 && (
@@ -478,7 +605,7 @@ export function Dock() {
                         : "Ask about markets, yields, ESG, or assets…"
                     }
                     className="min-w-0 flex-1 border-0 bg-transparent text-[14px] text-charcoal !outline-none focus:!outline-none focus-visible:!outline-none placeholder:text-stone-500"
-                    aria-label="Ask Knight Frank Advisor AI"
+                    aria-label="Ask Knight Frank AI Advisor"
                   />
                   <motion.button
                     type="submit"
@@ -492,7 +619,7 @@ export function Dock() {
                   </motion.button>
                 </form>
                 <p className="mt-2 text-center text-[10.5px] leading-snug text-stone-500">
-                  Knight Frank Advisor AI can make mistakes. Verify figures against official memoranda.
+                  Knight Frank AI Advisor can make mistakes. Verify figures against official memoranda.
                 </p>
               </div>
             </motion.aside>

@@ -7,6 +7,7 @@ import { displayMoney } from "@/lib/fx";
 import { CLASS_SHORT } from "@/lib/data/taxonomy";
 import { area, pct } from "@/lib/format";
 import { usePortal, useUI } from "@/lib/store";
+import { evaluateMandateFit } from "@/lib/fit";
 import { PillButton } from "@/components/ui/PillButton";
 import { CardSpotlight } from "@/components/ui/MotionPrimitives";
 
@@ -17,16 +18,29 @@ export function PropertyCard({ p, index = 0, size = "md" }: { p: Property; index
   const toggleShortlist = usePortal((s) => s.toggleShortlist);
   const toggleCompare = usePortal((s) => s.toggleCompare);
   const nda = usePortal((s) => !!s.nda[p.id]);
+  const mandateRegions = usePortal((s) => s.mandateRegions);
+  const mandateCountries = usePortal((s) => s.mandateCountries);
+  const mandateClasses = usePortal((s) => s.mandateClasses);
+  const mandateTargetNiy = usePortal((s) => s.mandateTargetNiy);
+  const mandateLotMinGBP = usePortal((s) => s.mandateLotMinGBP);
+  const mandateLotMaxGBP = usePortal((s) => s.mandateLotMaxGBP);
   const openDossier = useUI((s) => s.openDossier);
+  const fit = evaluateMandateFit(p, {
+    regions: mandateRegions,
+    countries: mandateCountries,
+    classes: mandateClasses,
+    targetNiy: mandateTargetNiy,
+    lotMinGBP: mandateLotMinGBP,
+    lotMaxGBP: mandateLotMaxGBP,
+  });
 
   return (
     <motion.article
-      layout="position"
-      initial={{ opacity: 0, y: 20 }}
+      initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: 12 }}
-      transition={{ duration: 0.65, delay: Math.min(index, 7) * 0.035, ease: [0.19, 1, 0.22, 1] }}
-      className="vel-plate dim-item group relative flex min-w-0 max-w-full flex-col"
+      exit={{ opacity: 0, y: 8 }}
+      transition={{ duration: 0.32, delay: Math.min(index, 5) * 0.025, ease: [0.19, 1, 0.22, 1] }}
+      className="dim-item group relative flex min-w-0 max-w-full flex-col"
     >
       <CardSpotlight className="overflow-hidden rounded-2xl bg-sunken shadow-pill">
         <button
@@ -127,12 +141,20 @@ export function PropertyCard({ p, index = 0, size = "md" }: { p: Property; index
         <Spec k={p.areaBasis} v={area(p, { short: true })} />
       </dl>
 
-      <div className="flex items-baseline justify-between gap-4 pt-2.5">
+      <div className="flex items-baseline justify-between gap-3 pt-2.5">
         <p className="line-clamp-1 text-[12.5px] text-steel">{p.description}</p>
-        <span className="tnum shrink-0 text-[12px] font-medium text-charcoal/80" title="Net income per annum">
-          {displayMoney(p.netIncome, p.currency, reporting)}
-          {!p.incomeProducing ? " PC" : " p.a."}
-        </span>
+        <div className="flex shrink-0 items-center gap-2.5">
+          <span
+            className={`text-[11px] font-medium ${fit.matched >= 4 ? "text-crimson" : "text-stone-500"}`}
+            title={`Mandate fit (${fit.matched}/${fit.total}): ${fit.summary}`}
+          >
+            Fits {fit.matched}/{fit.total}
+          </span>
+          <span className="tnum text-[12px] font-medium text-charcoal/80" title="Net income per annum">
+            {displayMoney(p.netIncome, p.currency, reporting)}
+            {!p.incomeProducing ? " on PC" : " p.a."}
+          </span>
+        </div>
       </div>
     </motion.article>
   );

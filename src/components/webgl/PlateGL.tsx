@@ -243,7 +243,7 @@ export const PlateGL = forwardRef<PlateHandle, Props>(function PlateGL(
     };
 
     const resize = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const r = host.getBoundingClientRect();
       const baseW = host.offsetWidth || r.width;
       const baseH = host.offsetHeight || r.height;
@@ -261,9 +261,28 @@ export const PlateGL = forwardRef<PlateHandle, Props>(function PlateGL(
     const loop = (now: number) => {
       if (disposed) return;
       raf = requestAnimationFrame(loop);
-      if (!state.current.visible && painted) return;
+      const s = state.current;
+      if (!s.visible && painted) return;
       if (!prog) return;
       if (cv.width < 2 || cv.height < 2) resize();
+      const idle =
+        painted &&
+        !s.client.hovered &&
+        !s.holding &&
+        !s.sweeping &&
+        s.mode < 0.5 &&
+        s.loupe < 0.15 &&
+        Math.abs(s.loupeV) < 0.15 &&
+        Math.abs(s.cross - s.crossT) < 0.002 &&
+        Math.abs(s.crossV) < 0.01 &&
+        s.hold < 0.002 &&
+        Math.abs(s.par.x) < 0.0004 &&
+        Math.abs(s.par.y) < 0.0004 &&
+        (!s.continuousMode || Math.abs(s.scrollDuskCurrent - s.scrollDuskTarget) < 0.0015);
+      if (idle) {
+        last = now;
+        return;
+      }
       renderFrame(now);
     };
 

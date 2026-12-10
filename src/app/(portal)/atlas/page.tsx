@@ -14,7 +14,7 @@ import { AnimatedLine, ScrollProgressBar } from "@/components/ui/MotionPrimitive
 import { MandateRibbon } from "@/components/atlas/MandateRibbon";
 import { ASSET_CLASSES, REGIONS } from "@/lib/data/taxonomy";
 import { useBook } from "@/lib/repository";
-import { useUI } from "@/lib/store";
+import { usePortal, useUI } from "@/lib/store";
 import { convert, money } from "@/lib/fx";
 import { pct } from "@/lib/format";
 import { freshFilters, toQuery } from "@/lib/filters";
@@ -165,7 +165,7 @@ export default function AtlasPage() {
         <div className="mt-16">
           <AnimatedLine tone="light" />
           <div className="flex flex-wrap items-center justify-between gap-4 pt-6">
-            <span className="label label-light text-limewash/60">London | 55 Baker Street</span>
+            <span className="label label-light text-limewash/60">Est. 1896 | London | 55 Baker Street</span>
             <SampleNote tone="light" />
           </div>
         </div>
@@ -217,6 +217,10 @@ function AtlasSection({ onRegion }: { onRegion: (r: RegionId) => void }) {
   const [hover, setHover] = useState<RegionId | null>(null);
   const [hoverAsset, setHoverAsset] = useState<string | null>(null);
   const openDossier = useUI((s) => s.openDossier);
+  const shortlist = usePortal((s) => s.shortlist);
+  const publishedCount = usePortal((s) => s.published.length);
+  const savedUnderOffer = live.filter((p) => shortlist.includes(p.id) && p.status === "Under offer").length;
+  const recentAddedCount = publishedCount > 0 ? publishedCount : live.filter((p) => p.addedAt >= "2026-11-28").length;
 
   const stats = useMemo(
     () =>
@@ -252,8 +256,11 @@ function AtlasSection({ onRegion }: { onRegion: (r: RegionId) => void }) {
     <section id="atlas" data-chrome="light" className="relative bg-obsidian px-[var(--gutter)] py-14 text-limewash lg:py-16">
       <div className="grid items-center gap-8 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:gap-10">
         <div className="relative z-10 flex flex-col justify-center">
-          <div className="mb-5">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <span className="label text-limewash/55">Global markets</span>
+            <span className="text-[11.5px] text-limewash/60">
+              {recentAddedCount} new listings{savedUnderOffer > 0 ? ` | ${savedUnderOffer} saved under offer` : ` | ${shortlist.length} shortlisted`}
+            </span>
           </div>
 
           <div

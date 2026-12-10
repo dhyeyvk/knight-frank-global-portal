@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { motion, useMotionValue, useSpring } from "motion/react";
+import { usePortal } from "@/lib/store";
 
 export function Cursor() {
+  const presentationMode = usePortal((s) => s.presentationMode);
   const [enabled, setEnabled] = useState(false);
   const [visible, setVisible] = useState(false);
   const [interactive, setInteractive] = useState(false);
@@ -23,7 +25,10 @@ export function Cursor() {
   useEffect(() => {
     const fine = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!fine || reduced) return;
+    if (!fine || reduced || presentationMode) {
+      setEnabled(false);
+      return;
+    }
     setEnabled(true);
 
     const onMove = (e: PointerEvent) => {

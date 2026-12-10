@@ -145,8 +145,7 @@ html.lenis body {
 }
 
 .vel-plate {
-  transform: translate3d(0, calc(var(--kf-vel, 0) * -4px), 0);
-  will-change: transform;
+  transform: none;
 }
 
 .portal-canvas {

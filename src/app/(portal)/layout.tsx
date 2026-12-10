@@ -12,6 +12,7 @@ import { SmoothScroll } from "@/components/shell/SmoothScroll";
 import { Dossier } from "@/components/dossier/Dossier";
 import { CompareMatrix } from "@/components/compare/CompareMatrix";
 import { OfficeDrawer } from "@/components/office/OfficeDrawer";
+import { ShortcutsOverlay } from "@/components/ui/ShortcutsModal";
 
 export default function PortalLayout({ children }: { children: React.ReactNode }) {
   const hydrated = useHydrated();
@@ -21,8 +22,12 @@ export default function PortalLayout({ children }: { children: React.ReactNode }
   const isAdmin = path === "/admin";
 
   useEffect(() => {
-    if (hydrated && !session) router.replace("/");
-  }, [hydrated, session, router]);
+    if (hydrated && !session) {
+      const target = typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : path;
+      const qs = target && target !== "/" && target !== "/atlas" ? `?next=${encodeURIComponent(target)}` : "";
+      router.replace(`/${qs}`);
+    }
+  }, [hydrated, session, router, path]);
 
   if (!hydrated || !session) return <div className="min-h-[100svh] bg-plaster" />;
 
@@ -36,6 +41,7 @@ export default function PortalLayout({ children }: { children: React.ReactNode }
       <CompareMatrix />
       {!isAdmin && <OfficeDrawer />}
       <Toast />
+      <ShortcutsOverlay />
       <ArchReveal />
     </>
   );

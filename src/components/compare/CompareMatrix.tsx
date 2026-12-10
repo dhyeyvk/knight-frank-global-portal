@@ -94,7 +94,7 @@ export function CompareMatrix() {
               <div className="flex items-center gap-2">
                 <PillButton variant="crimson" size="md" onClick={() => setDockOpen(true)}>
                   <KFMark size={13} tone="light" />
-                  <span>Ask Advisor AI</span>
+                  <span>Ask Knight Frank AI Advisor</span>
                 </PillButton>
                 <PillButton variant="surface" size="md" onClick={() => setOpen(false)}>
                   Close | Esc

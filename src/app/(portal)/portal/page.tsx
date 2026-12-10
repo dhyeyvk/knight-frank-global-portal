@@ -16,6 +16,8 @@ import { recommend } from "@/lib/recommend";
 import { CLIENT } from "@/lib/data/client";
 import { clearConstraint, describe, freshFilters, fromQuery, runFilters, toQuery } from "@/lib/filters";
 import { CURRENCIES, convert, displayMoney, money, priceIn } from "@/lib/fx";
+import { exportLedgerCsv } from "@/lib/csv";
+import { DATA_AS_AT } from "@/lib/briefing-pdf";
 import { compactNum, pct } from "@/lib/format";
 import type { AssetClassId, FilterState, RegionId, SortKey, ViewMode } from "@/lib/types";
 import type { GlobeMarker } from "@/components/webgl/Globe";
@@ -55,6 +57,7 @@ export default function PortalPage() {
   const mandateLotMaxGBP = usePortal((s) => s.mandateLotMaxGBP);
   const logSearch = usePortal((s) => s.logSearch);
   const [ready, setReady] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const poppingRef = useRef(false);
   const lastUrlRef = useRef("");
   const lastNavKeyRef = useRef("");
@@ -197,7 +200,92 @@ export default function PortalPage() {
           </div>
         </div>
 
-        <div className="mt-6 space-y-3">
+        <div className="mt-5 flex items-center justify-between gap-2 md:hidden">
+          <PillButton variant="surface" size="sm" onClick={() => setMobileFiltersOpen(true)}>
+            <span>Filters</span>
+            <span className="tnum rounded-full bg-charcoal px-1.5 py-0.5 text-[10px] text-limewash">{tokens.length}</span>
+          </PillButton>
+          <span className="truncate text-[12px] text-steel">
+            {filters.regions.length ? filters.regions.map((r) => REGION_LABEL[r]).join(", ") : "All regions"}
+            {filters.classes.length ? ` | ${filters.classes.map((c) => CLASS_SHORT[c]).join(", ")}` : ""}
+          </span>
+        </div>
+
+        <AnimatePresence>
+          {mobileFiltersOpen && (
+            <motion.div
+              className="fixed inset-0 z-[85] flex flex-col justify-end bg-obsidian/45 backdrop-blur-[2px] md:hidden"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={() => setMobileFiltersOpen(false)}
+            >
+              <motion.div
+                onClick={(e) => e.stopPropagation()}
+                initial={{ y: "100%" }}
+                animate={{ y: 0 }}
+                exit={{ y: "100%" }}
+                transition={{ duration: 0.2, ease: [0.19, 1, 0.22, 1] }}
+                className="max-h-[82svh] overflow-y-auto rounded-t-3xl border-t border-stone bg-limewash px-5 pb-8 pt-5 shadow-ambient"
+              >
+                <div className="mb-4 flex items-center justify-between border-b border-stone/75 pb-3">
+                  <span className="label text-charcoal">Filter opportunities ({results.length})</span>
+                  <PillButton variant="solid" size="xs" onClick={() => setMobileFiltersOpen(false)}>
+                    Done
+                  </PillButton>
+                </div>
+                <div className="space-y-4">
+                  <PillPivotRow
+                    label="Region"
+                    items={[{ id: null, label: "All", n: regionPool.length }, ...REGIONS.map((r) => ({ id: r.id, label: r.label, n: regionPool.filter((p) => p.region === r.id).length }))]}
+                    active={filters.regions.length === 1 ? filters.regions[0] : filters.regions.length ? "__multi" : null}
+                    activeTone="obsidian"
+                    onPick={(id) => pivotRegion(id as RegionId | null)}
+                  />
+                  {countriesInRegion.length > 1 && (
+                    <PillPivotRow
+                      label="Country"
+                      items={[
+                        { id: null, label: "All countries", n: countriesInRegion.reduce((s, [, n]) => s + n, 0) },
+                        ...countriesInRegion.map(([country, n]) => ({ id: country, label: country, n })),
+                      ]}
+                      active={filters.countries.length === 1 ? filters.countries[0] : null}
+                      activeTone="obsidian"
+                      onPick={(id) => pivotCountry(id)}
+                    />
+                  )}
+                  {citiesInScope.length > 1 && (
+                    <PillPivotRow
+                      label="City"
+                      items={[
+                        { id: null, label: "All cities", n: citiesInScope.reduce((s, [, n]) => s + n, 0) },
+                        ...citiesInScope.map(([city, n]) => ({ id: city, label: city, n })),
+                      ]}
+                      active={filters.cities.length === 1 ? filters.cities[0] : null}
+                      activeTone="obsidian"
+                      onPick={(id) => pivotCity(id)}
+                    />
+                  )}
+                  <PillPivotRow
+                    label="Sector"
+                    items={ASSET_CLASSES.map((c) => ({
+                      id: c.id === "all" ? null : c.id,
+                      label: c.short,
+                      title: c.label,
+                      n: c.id === "all" ? classPool.length : classPool.filter((p) => p.assetClass === c.id).length,
+                    }))}
+                    active={filters.classes.length === 1 ? filters.classes[0] : filters.classes.length || filters.sectors.length ? "__multi" : null}
+                    activeTone="crimson"
+                    onPick={(id) => pivotClass(id as AssetClassId | null)}
+                  />
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div className="mt-6 hidden space-y-3 md:block">
           <PillPivotRow
             label="Region"
             items={[{ id: null, label: "All", n: regionPool.length }, ...REGIONS.map((r) => ({ id: r.id, label: r.label, n: regionPool.filter((p) => p.region === r.id).length }))]}
@@ -544,6 +632,7 @@ function PillPivotRow({
 
 function Ledger({ results, sort, onSort }: { results: ReturnType<typeof runFilters>["results"]; sort: SortKey; onSort: (s: SortKey) => void }) {
   const openDossier = useUI((s) => s.openDossier);
+  const notify = useUI((s) => s.notify);
   const reporting = usePortal((s) => s.reporting);
   const shortlist = usePortal((s) => s.shortlist);
   const toggleShortlist = usePortal((s) => s.toggleShortlist);
@@ -559,7 +648,23 @@ function Ledger({ results, sort, onSort }: { results: ReturnType<typeof runFilte
     </th>
   );
   return (
-    <div className="thin-scroll overflow-x-auto rounded-2xl border border-stone/80 bg-limewash/80 px-5 shadow-pill">
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+        <span className="label label-light text-stone-500">
+          {DATA_AS_AT} | Illustrative FX
+        </span>
+        <PillButton
+          variant="surface"
+          size="xs"
+          onClick={() => {
+            exportLedgerCsv(results, reporting);
+            notify("CSV exported", `${results.length} filtered rows downloaded for Excel.`);
+          }}
+        >
+          Export CSV ({results.length}) ↓
+        </PillButton>
+      </div>
+      <div className="thin-scroll overflow-x-auto rounded-2xl border border-stone/80 bg-limewash/80 px-5 shadow-pill">
       <table className="w-full min-w-[780px] border-collapse">
         <thead className="border-b border-stone">
           <tr>
@@ -608,7 +713,7 @@ function Ledger({ results, sort, onSort }: { results: ReturnType<typeof runFilte
                   {compactNum(p.areaSqm)} m²
                   <span className="block text-[10px] text-stone-500">{p.areaBasis}</span>
                 </td>
-                <td className="tnum whitespace-nowrap px-3 text-right text-[12.5px]">{p.incomeProducing ? displayMoney(p.netIncome, p.currency, reporting) : "On PC"}</td>
+                <td className="tnum whitespace-nowrap px-3 text-right text-[12.5px]">{p.incomeProducing ? displayMoney(p.netIncome, p.currency, reporting) : "On practical completion"}</td>
                 <td className="figure whitespace-nowrap px-3 text-right text-[15px] font-medium text-crimson">{pct(p.niy)}</td>
                 <td className="figure whitespace-nowrap px-3 text-right text-[15px] font-medium">{displayMoney(p.askingPrice, p.currency, reporting)}</td>
                 <td className="pl-2 text-right">
@@ -631,6 +736,7 @@ function Ledger({ results, sort, onSort }: { results: ReturnType<typeof runFilte
           })}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }

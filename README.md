@@ -37,7 +37,7 @@ The portal works out of the box even with no API key because every AI route has 
    ```
 3. Rebuild and restart (`npm run build && npm run start -- -p 3200`).
 
-With a key set, **Knight Frank Advisor AI (`⌘K`)** uses Gemini function calling over the local filter engine, audits every number against computed TypeScript fact packs, and tracks session cost/latency in Private Office. **Convene IC** streams all three Investment Committee voices (ending with a Zod-validated JSON verdict), and **Reverse Underwriting** adds a grounded one-line summary. Without a key, or if the API times out, everything falls back quietly to the local engine with identical filtering and math.
+With a key set, **Ask Knight Frank AI Advisor (`⌘K`)** uses Gemini function calling over the local filter engine, supports follow-up questions on current results without dropping filters, audits every number against computed TypeScript fact packs (*Show your working*), and tracks session cost/latency in Private Office. **Investment Committee View** streams all three voices (ending with a Zod-validated JSON verdict), and **Reverse Underwriting** adds a grounded one-line summary. Without a key, or if the API times out, everything falls back quietly to the local engine with identical filtering and math.
 
 ---
 
@@ -56,14 +56,15 @@ npm run build                                                                  #
 
 - **`/` (Login):** Split-screen arrival with Knight Frank branding, pre-filled institutional demo credentials, and an interactive WebGL Blueprint X-Ray plate.
 - **`/atlas` (Global Landing):** Scroll-linked Day to Dusk architectural hero, **The Capital Atlas** (all 8 global regions alongside an interactive 3D Three.js globe with SVG fallback), **Seven Sectors** expanding monoliths, and a hover-locked **Mandate Ribbon**.
-- **`/portal` (63-Asset Opportunities Portal):** Pivot across Region, Country, City, and Asset Class in place without ever going back home, with real browser Back/Forward history (`pushState`/`popstate`), inline search, `Plates / Ledger / Atlas` views, a 7-currency Refine drawer (`GBP`, `EUR`, `USD`, `AED`, `SGD`, `AUD`, `CHF`), and tailored Mandate Recommendations.
-- **Knight Frank Advisor AI (`⌘K`):** Conversational search with live tool calling, removable filter pills, transparent near-miss exclusions, automatic Comparison Matrix launch on compare queries, and layering right over the comparison table.
+- **`/portal` (63-Asset Opportunities Portal):** Pivot across Region, Country, City, and Asset Class in place without ever going back home, with real browser Back/Forward history (`pushState`/`popstate`), inline search, `Plates / Ledger / Atlas` views (with one-click CSV/Excel export on the Ledger), a 7-currency Refine drawer (`GBP`, `EUR`, `USD`, `AED`, `SGD`, `AUD`, `CHF`), live Mandate Fit badges, keyboard shortcuts (`?`), and a mobile filter bottom sheet.
+- **Ask Knight Frank AI Advisor (`⌘K`):** Conversational search with live tool calling, follow-up interrogation on current results, transparent *Show your working* grounding audit, one-click relaxations on zero-match queries, saved search alerts, automatic Comparison Matrix launch on compare queries, and layering right over the comparison table.
 - **Property Dossier (`?asset=<id>`):**
   - Dual-mode WebGL2 loupe (**Structure** Blueprint X-Ray + **Climate 2050** flood/heat/EPC/CRREM view)
-  - **Convene IC**: 3-voice streaming Investment Committee debate + downloadable 1-page IC Memo PDF
+  - **Investment Committee View**: 3-voice streaming debate + downloadable 1-page IC Memo PDF
+  - **Dossier Analytics Tabs**: Market Value benchmark, Portfolio Impact preview, FX Yield-on-Cost lens, and Market Commentary, plus a live Deal Stage tracker, Share with Colleague, and Partner Call Slots
   - **Reverse Underwriting**: 10-year DCF target pricing, sensitivity grid, and one-click pre-filled indicative offer enquiry on off-mandate assets
-  - **Server-signed NDA & A4 IM PDF**: DOM-redacted rent rolls unlocked via an HMAC-signed `HttpOnly; Secure` cookie, plus on-the-fly 3-page branded IM PDFs
-- **Private Office (`MS`):** Editable client mandate (regions, countries, sectors, strategies, target yield, min/max lot size), Meridian's owned portfolio with lease-expiry chart, recommendations, activity ledger, and Reset Demo.
+  - **Server-signed NDA & Branded PDFs**: DOM-redacted rent rolls + interactive Income Expiry Timeline unlocked via an HMAC-signed `HttpOnly; Secure` cookie, on-the-fly 3-page branded IM PDFs, and multi-asset **CIO Briefing Pack PDF** exports
+- **Private Office (`MS`):** Editable client mandate (regions, countries, sectors, strategies, target yield, min/max lot size), Meridian's owned portfolio with lease-expiry chart, recommendations, activity ledger, Presentation Mode (reduced motion), and Reset Demo.
 - **`/admin` (Partner Admin Desk):** Role-separated Knight Frank partner login with live listing publishing, compressed image uploads, custom PDF IM serving, NDA toggles, and archive/restore controls synced into search and AI.
 
 ---
