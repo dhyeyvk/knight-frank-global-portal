@@ -36,7 +36,7 @@ export const ASSET_CLASSES: AssetClassDef[] = [
   { id: "offices", label: "Offices", short: "Offices", note: "Grade-A, freehold HQs", plate: "/images/off-edinburgh.jpg" },
   { id: "hotels", label: "Hotels", short: "Hotels", note: "Palazzo, resort, heritage", plate: "/images/htl-saadiyat.jpg" },
   { id: "mixed-use", label: "Mixed Use", short: "Mixed Use", note: "Waterfront pavilions", plate: "/images/mix-singapore.jpg" },
-  { id: "other", label: "Other / Miscellaneous — including care homes, education and specialist assets", short: "Other / Misc.", note: "Care homes, education & specialist assets", plate: "/images/oth-zurich.jpg" },
+  { id: "other", label: "Other / Miscellaneous — including care homes, education and specialist assets", short: "Specialist", note: "Care homes, education & specialist assets", plate: "/images/oth-zurich.jpg" },
 ];
 
 export const CLASS_LABEL: Record<AssetClassId, string> = {

@@ -255,10 +255,10 @@ function AdminLoginGate({ onUnlock }: { onUnlock: (email: string) => void }) {
         <div className="pointer-events-none absolute inset-x-10 bottom-10 flex items-end justify-between gap-6">
           <div>
             <span className="rounded-full border border-limewash/20 bg-obsidian/45 px-3.5 py-1.5 text-[11px] font-medium text-limewash/90 backdrop-blur-md">
-              {xray ? "Hold to return" : "Hold for X-Ray"}
+              {xray ? "Hold to return" : "Hold to inspect structure"}
             </span>
             <p className="serif mt-5 max-w-[34ch] text-[22px] leading-snug text-limewash/90">
-              Live mandate publication syncs immediately across the Atlas, Opportunities book, and Knight Frank Advisor AI.
+              Live mandate publication syncs immediately across the Atlas, Opportunities book, and Knight Frank AI Advisor.
             </p>
           </div>
           <span className="label text-right text-limewash/50">GCM | Desk</span>
@@ -278,29 +278,56 @@ function AdminWorkspace({ partnerEmail, onLock }: { partnerEmail: string; onLock
   const existingPhotos = useMemo(() => Array.from(new Set(PHOTOS)), []);
 
   const [form, setForm] = useState({
-    name: "Calle Serrano Forty",
-    descriptor: "Limestone-clad prime office with landscaped terraces",
+    name: "",
+    descriptor: "",
     region: "europe" as RegionId,
     assetClass: "offices" as AssetClassId,
     sector: "Office" as Sector,
     country: "Spain",
     city: "Madrid",
-    district: "Salamanca",
+    district: "",
     lat: 40.4295,
     lng: -3.6865,
     tenure: "Freehold" as Tenure,
     currency: "EUR" as Currency,
-    priceM: 132,
-    niy: 5.15,
-    areaSqm: 14800,
-    wault: 7.4,
+    priceM: 120,
+    niy: 5.5,
+    areaSqm: 14500,
+    wault: 7.5,
     occupancy: 96,
     image: "/images/off-manchester.jpg",
     imFile: "",
     imFileDataUrl: "",
     restricted: true,
-    description: "Prime Salamanca office let to three multinational occupiers; reversionary passing rents.",
+    description: "",
   });
+  const fillSample = () => {
+    setFormError(null);
+    setForm({
+      name: "Calle Serrano Forty",
+      descriptor: "Limestone-clad prime office with landscaped terraces",
+      region: "europe",
+      assetClass: "offices",
+      sector: "Office",
+      country: "Spain",
+      city: "Madrid",
+      district: "Salamanca",
+      lat: 40.4295,
+      lng: -3.6865,
+      tenure: "Freehold",
+      currency: "EUR",
+      priceM: 132,
+      niy: 5.15,
+      areaSqm: 14800,
+      wault: 7.4,
+      occupancy: 96,
+      image: "/images/off-manchester.jpg",
+      imFile: "",
+      imFileDataUrl: "",
+      restricted: true,
+      description: "Prime Salamanca office let to three multinational occupiers; reversionary passing rents.",
+    });
+  };
   const [formError, setFormError] = useState<string | null>(null);
   const [lastId, setLastId] = useState<string | null>(null);
   const up = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => {
@@ -428,13 +455,18 @@ function AdminWorkspace({ partnerEmail, onLock }: { partnerEmail: string; onLock
 
       <div className="mt-10 grid gap-14 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         <section>
-          <div className="label">01 | New opportunity</div>
+          <div className="flex items-center justify-between gap-3">
+            <div className="label">01 | New opportunity</div>
+            <PillButton variant="soft" size="xs" onClick={fillSample}>
+              Fill sample
+            </PillButton>
+          </div>
           <div className="mt-6 grid gap-x-8 gap-y-6 sm:grid-cols-2">
             <L k="Asset name" wide>
-              <input className={`${field} serif text-[22px]`} value={form.name} onChange={(e) => up("name", e.target.value)} />
+              <input className={`${field} serif text-[22px]`} placeholder="e.g. Calle Serrano Forty" value={form.name} onChange={(e) => up("name", e.target.value)} />
             </L>
             <L k="Descriptor" wide>
-              <input className={field} value={form.descriptor} onChange={(e) => up("descriptor", e.target.value)} />
+              <input className={field} placeholder="e.g. Prime freehold office with landscaped terraces" value={form.descriptor} onChange={(e) => up("descriptor", e.target.value)} />
             </L>
             <L k="Region" wide>
               <div className="flex flex-wrap gap-2 pt-2.5">

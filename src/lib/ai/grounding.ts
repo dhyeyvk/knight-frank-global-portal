@@ -28,9 +28,9 @@ function extractNormalizedNumbers(text: string): number[] {
   return hits.map((h) => Number(h.replace(/,/g, ""))).filter((n) => Number.isFinite(n));
 }
 
-export function verifyGrounding(prose: string, factPack: unknown): { ok: boolean; ungrounded: number[] } {
+export function verifyGrounding(prose: string, factPack: unknown): { ok: boolean; ungrounded: number[]; checkedCount: number } {
   const clean = prose.trim();
-  if (!clean) return { ok: false, ungrounded: [] };
+  if (!clean) return { ok: false, ungrounded: [], checkedCount: 0 };
 
   const factStr = typeof factPack === "string" ? factPack : JSON.stringify(factPack);
   const rawFactNums = extractNormalizedNumbers(factStr);
@@ -60,7 +60,8 @@ export function verifyGrounding(prose: string, factPack: unknown): { ok: boolean
 
   const ungrounded: number[] = [];
 
-  for (const pn of extractNormalizedNumbers(clean)) {
+  const proseNums = extractNormalizedNumbers(clean);
+  for (const pn of proseNums) {
     let matched = allowed.has(pn);
     if (!matched) {
       const isSmallInteger = Number.isInteger(pn) && pn <= 20;
@@ -123,5 +124,5 @@ export function verifyGrounding(prose: string, factPack: unknown): { ok: boolean
     }
   }
 
-  return { ok: ungrounded.length === 0, ungrounded };
+  return { ok: ungrounded.length === 0, ungrounded, checkedCount: proseNums.length };
 }

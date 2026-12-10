@@ -102,7 +102,12 @@ export default function LoginPage() {
     try {
       sessionStorage.setItem("kf-ceremony", "1");
     } catch {}
-    setTimeout(() => router.push("/atlas"), 520);
+    let dest = "/atlas";
+    try {
+      const next = new URLSearchParams(window.location.search).get("next");
+      if (next && next.startsWith("/") && !next.startsWith("//")) dest = next;
+    } catch {}
+    setTimeout(() => router.push(dest), 520);
   };
 
   return (
@@ -127,7 +132,7 @@ export default function LoginPage() {
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-obsidian/55 via-transparent to-obsidian/22" />
         <div className="pointer-events-none absolute bottom-7 left-[var(--gutter)] right-[var(--gutter)] flex items-end justify-between gap-6 text-limewash">
           <span className="rounded-full border border-limewash/20 bg-obsidian/35 px-3.5 py-1.5 text-[11px] font-medium tracking-[0.03em] text-limewash/90 backdrop-blur-md">
-            {xray ? "Hold to return" : "Hold for X-Ray"}
+            {xray ? "Hold to return" : "Hold to inspect structure"}
           </span>
           <span className="label hidden text-right text-limewash/60 md:block">
             51.5072° N | 0.1276° W
@@ -269,7 +274,7 @@ export default function LoginPage() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-4 border-t border-stone/80 pt-4">
-          <span className="label label-light text-stone-500">{CLIENT.name}</span>
+          <span className="label label-light text-stone-500">Your partners in property | {CLIENT.name}</span>
           <SampleNote />
         </div>
       </motion.section>

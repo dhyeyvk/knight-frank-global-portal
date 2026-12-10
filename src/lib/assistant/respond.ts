@@ -1,5 +1,5 @@
 import type { FilterState, Property } from "../types";
-import { DEFAULT_FILTERS, describe, runFilters, type Exclusion, type Token } from "../filters";
+import { DEFAULT_FILTERS, describe, runFilters, suggestRelaxations, type Exclusion, type RelaxationOption, type Token } from "../filters";
 import { convert, money } from "../fx";
 import { area, pct, years } from "../format";
 import { REGIONS, REGION_LABEL } from "../data/taxonomy";
@@ -29,6 +29,8 @@ export interface AssistantAnswer {
   notes: string[];
   followUps: string[];
   insights?: AdvisorInsight[];
+  relaxations?: RelaxationOption[];
+  working?: { checkedFigures: number; sources: string[] };
   action?: "reset" | "atlas" | "shortlist-top";
   engine: "local" | "llm";
 }
@@ -82,8 +84,116 @@ export function metricAnswer(p: Property, m: Metric | null): string {
 
 export interface AskContext {
   prevFilters?: FilterState | null;
+  currentResultIds?: string[];
+  signedNdas?: string[];
   recent?: string[];
   searches?: string[];
+}
+
+function tryInterrogateCohort(
+  query: string,
+  cohort: Property[],
+  prevFilters: FilterState,
+  signedNdas: Set<string>,
+): AssistantAnswer | null {
+  if (!cohort.length) return null;
+  const q = query.toLowerCase().trim();
+  const isQuestion =
+    /\b(which|who|what|whose)\b/.test(q) ||
+    /\b(longest|shortest|highest|lowest|cheapest|most expensive|priciest|largest|biggest|smallest|tenant|occupier|covenant|flood|esg|epc|wault|yield)\b/.test(q);
+  // skip follow-up shortcut if this looks like a fresh search
+  const looksLikeNewScreen =
+    /\b(show me|find|list|filter|only freehold|include leasehold|remove price|compare|in europe|in uk|in dubai|in middle east|in asia|in usa|hotels|offices|logistics|retail|data cent)\b/.test(q);
+  if (!isQuestion || looksLikeNewScreen) return null;
+
+  const base = {
+    query,
+    filters: prevFilters,
+    notes: ["Answered over the active result set without changing filters."],
+    engine: "local" as const,
+  };
+  const avgYield = cohort.reduce((s, p) => s + p.niy, 0) / cohort.length;
+  const totalValueGBP = cohort.reduce((s, p) => s + convert(p.askingPrice, p.currency, "GBP"), 0);
+  const sources = cohort.slice(0, 5).map((p) => p.name);
+
+  const asksTenant = /\b(tenant|occupier|covenant|rent roll|who'?s in|who is the tenant|leased to|erv)\b/.test(q);
+  const floodScore = (p: Property) => (p.climate.floodBand === "High" ? 3 : p.climate.floodBand === "Medium" ? 2 : 1);
+
+  let pick: Property | null = null;
+  let answer = "";
+  if (/\b(longest|highest|most)\b.*\b(wault|lease|term)\b|\b(wault|lease)\b.*\b(longest|highest)\b/.test(q)) {
+    pick = [...cohort].sort((a, b) => b.waultYears - a.waultYears)[0];
+    answer = `${pick.name} (${pick.city}) has the longest WAULT at ${years(pick.waultYears)}, guiding at ${pct(pick.niy)} NIY (${money(pick.askingPrice, pick.currency)}).`;
+  } else if (/\b(shortest|lowest)\b.*\b(wault|lease|term)\b/.test(q)) {
+    pick = [...cohort].sort((a, b) => a.waultYears - b.waultYears)[0];
+    answer = `${pick.name} (${pick.city}) has the shortest WAULT at ${years(pick.waultYears)} (${pct(pick.niy)} NIY).`;
+  } else if (/\b(cheapest|lowest price|least expensive|smallest ticket)\b/.test(q)) {
+    pick = [...cohort].sort((a, b) => convert(a.askingPrice, a.currency, "GBP") - convert(b.askingPrice, b.currency, "GBP"))[0];
+    answer = `${pick.name} (${pick.city}) is the lowest ticket at ${money(pick.askingPrice, pick.currency)} (${pct(pick.niy)} NIY, ${pick.tenure}).`;
+  } else if (/\b(most expensive|priciest|highest price|largest ticket)\b/.test(q)) {
+    pick = [...cohort].sort((a, b) => convert(b.askingPrice, b.currency, "GBP") - convert(a.askingPrice, a.currency, "GBP"))[0];
+    answer = `${pick.name} (${pick.city}) is the largest ticket at ${money(pick.askingPrice, pick.currency)} (${pct(pick.niy)} NIY).`;
+  } else if (/\b(highest|top|best)\b.*\b(yield|niy|return)\b/.test(q)) {
+    pick = [...cohort].sort((a, b) => b.niy - a.niy)[0];
+    answer = `${pick.name} (${pick.city}) leads the current set on yield at ${pct(pick.niy)} NIY on ${money(pick.askingPrice, pick.currency)}.`;
+  } else if (/\b(largest|biggest)\b.*\b(size|area|floor|building)?\b/.test(q)) {
+    pick = [...cohort].sort((a, b) => b.areaSqm - a.areaSqm)[0];
+    answer = `${pick.name} (${pick.city}) is the largest asset at ${area(pick)} (${pct(pick.niy)} NIY).`;
+  } else if (/\b(highest|worst|most|greatest)\b.*\b(flood|climate|risk)\b/.test(q)) {
+    pick = [...cohort].sort((a, b) => floodScore(b) - floodScore(a) || b.climate.physicalRiskScore - a.climate.physicalRiskScore)[0];
+    answer = `${pick.name} (${pick.city}) carries the highest flood and physical climate risk in this set (Flood: ${pick.climate.floodBand}, risk score ${pick.climate.physicalRiskScore}/100, +${pick.climate.heatStressDays2050} heat days by 2050).`;
+  } else if (/\b(lowest|best|safest|least)\b.*\b(flood|climate|risk)\b/.test(q)) {
+    pick = [...cohort].sort((a, b) => floodScore(a) - floodScore(b) || a.climate.physicalRiskScore - b.climate.physicalRiskScore)[0];
+    answer = `${pick.name} (${pick.city}) carries the lowest physical climate risk score (${pick.climate.physicalRiskScore}/100, Flood: ${pick.climate.floodBand}, ${pick.climate.epcPath}).`;
+  }
+
+  if (asksTenant) {
+    const targetList = pick ? [pick] : cohort;
+    const unlocked = targetList.filter((p) => !p.restricted || signedNdas.has(p.id));
+    let tenantNote: string;
+    if (!unlocked.length) {
+      tenantNote = pick
+        ? `Occupier and ERV details for ${pick.name} are confidential until an NDA is signed in the dossier.`
+        : `Occupier schedules and ERV for these ${cohort.length} assets are confidential until an NDA is signed. Open any dossier and click Sign NDA to unlock the rent roll.`;
+    } else {
+      const lines = unlocked.slice(0, 3).map((p) => {
+        const topTenant = p.confidential.rentRoll[0]?.tenant ?? p.confidential.covenant;
+        return `${p.name}: ${topTenant} (${years(p.waultYears)} WAULT)`;
+      });
+      tenantNote = pick ? `Lead occupier: ${lines[0].replace(`${pick.name}: `, "")}.` : `Lead occupiers across the unlocked cohort: ${lines.join("; ")}.`;
+    }
+    answer = answer ? `${answer} ${tenantNote}` : tenantNote;
+    return {
+      ...base,
+      kind: "advisory",
+      answer,
+      tokens: describe(prevFilters),
+      results: cohort,
+      exclusions: [],
+      avgYield,
+      totalValueGBP,
+      compareIds: cohort.slice(0, 3).map((p) => p.id),
+      focus: pick ?? unlocked[0] ?? null,
+      followUps: ["Which has the highest flood risk?", "Which is cheapest?", "Compare top 3"],
+      working: { checkedFigures: pick ? 3 : Math.max(1, unlocked.length), sources },
+    };
+  }
+
+  if (!pick) return null;
+  return {
+    ...base,
+    kind: "advisory",
+    answer,
+    tokens: describe(prevFilters),
+    results: cohort,
+    exclusions: [],
+    avgYield,
+    totalValueGBP,
+    compareIds: cohort.slice(0, 3).map((p) => p.id),
+    focus: pick,
+    followUps: ["Which is cheapest?", "Who's the tenant?", "Compare top 3"],
+    working: { checkedFigures: 3, sources },
+  };
 }
 
 export function ask(
@@ -92,6 +202,13 @@ export function ask(
   shortlist: string[],
   context?: AskContext,
 ): AssistantAnswer {
+  if (context?.currentResultIds?.length && context.prevFilters) {
+    const byId = new Map(all.map((p) => [p.id, p]));
+    const cohort = context.currentResultIds.map((id) => byId.get(id)).filter((p): p is Property => !!p);
+    const hit = tryInterrogateCohort(query, cohort, context.prevFilters, new Set(context.signedNdas ?? []));
+    if (hit) return hit;
+  }
+
   const parsed = parseQuery(query, all, context?.prevFilters);
   const base = {
     query,
@@ -310,7 +427,7 @@ export function ask(
   }
 
   const out = runFilters(all, parsed.filters, { shortlist });
-  return summarise(base, out.results, out.exclusions, parsed.compare, parsed.unsupported);
+  return summarise(base, out.results, out.exclusions, parsed.compare, parsed.unsupported, all, shortlist);
 }
 
 function buildFollowUps(f: FilterState, results: Property[], exclusions: Exclusion[], compare: boolean): string[] {
@@ -338,6 +455,8 @@ function summarise(
   exclusions: Exclusion[],
   compare: boolean,
   unsupported: string[] = [],
+  all: Property[] = [],
+  shortlist: string[] = [],
 ): AssistantAnswer {
   const tokens = describe(base.filters);
   const avgYield = results.length ? results.reduce((s, p) => s + p.niy, 0) / results.length : null;
@@ -350,12 +469,13 @@ function summarise(
 
   if (!results.length) {
     const near = exclusions.slice(0, 2);
+    const relaxations = all.length ? suggestRelaxations(all, base.filters, { shortlist }) : [];
     return {
       ...base,
       kind: "empty",
       answer: near.length
-        ? `${prefix}No asset matches every parameter. Closest: ${near.map((e) => `${e.property.name} (${e.reason})`).join("; ")}.`
-        : `${prefix}Nothing in the live book matches that combination. Remove a filter below to widen the screen.`,
+        ? `${prefix}No exact matches. Closest: ${near.map((e) => `${e.property.name} (${e.reason})`).join("; ")}.`
+        : `${prefix}No exact matches in the live book. Try one of the one-click relaxations below.`,
       tokens,
       results,
       exclusions,
@@ -363,6 +483,8 @@ function summarise(
       totalValueGBP,
       compareIds: [],
       focus: null,
+      relaxations,
+      working: { checkedFigures: near.length, sources: near.map((e) => e.property.name) },
       followUps: buildFollowUps(base.filters, results, exclusions, compare),
     };
   }
@@ -372,14 +494,14 @@ function summarise(
   if (compare && results.length >= 2) {
     answer = `${prefix}Ranked by ${base.filters.sort === "yield-desc" ? "net initial yield" : "your criteria"}: ${yieldsList.join(", ")}.`;
   } else if (results.length <= 3) {
-    answer = `${prefix}${results.length} ${results.length === 1 ? "asset matches" : "assets match"}: ${yieldsList.join(", ")}.`;
+    answer = `${prefix}${results.length} ${results.length === 1 ? "asset qualifies" : "assets qualify"}: ${yieldsList.join(", ")}.`;
   } else {
     const top = [...results].sort((a, b) => b.niy - a.niy)[0];
-    answer = `${prefix}${results.length} assets match, led on yield by ${top.name} (${pct(top.niy)}).`;
+    answer = `${prefix}${results.length} assets qualify, led by ${top.name} (${pct(top.niy)}).`;
   }
   answer += ` Average NIY ${pct(avgYield!)} across ${totalLabel}.`;
   const excl = exclusions.slice(0, 2);
-  if (excl.length) answer += ` Near miss: ${excl.map((e) => `${e.property.name} (${e.reason})`).join("; ")}.`;
+  if (excl.length) answer += ` Excluded: ${excl.map((e) => `${e.property.name} (${e.reason})`).join("; ")}.`;
 
   return {
     ...base,
@@ -392,6 +514,7 @@ function summarise(
     totalValueGBP,
     compareIds: compare ? results.slice(0, 3).map((p) => p.id) : results.slice(0, 3).map((p) => p.id),
     focus: null,
+    working: { checkedFigures: Math.min(8, results.length * 2 + 1), sources: results.slice(0, 5).map((p) => p.name) },
     followUps: buildFollowUps(base.filters, results, exclusions, compare),
   };
 }

@@ -84,9 +84,17 @@ export function useAssistant() {
       const tStart = performance.now();
       let ttftMs = 0;
       const ui = useUI.getState();
-      const prevFilters = ui.thread.length > 0 ? ui.thread[ui.thread.length - 1].answer.filters : null;
+      const prevTurn = ui.thread.length > 0 ? ui.thread[ui.thread.length - 1] : null;
+      const prevFilters = prevTurn ? prevTurn.answer.filters : null;
+      const currentResultIds = prevTurn ? prevTurn.answer.results.map((p) => p.id) : [];
 
-      const baseline = ask(q, live, shortlist, { prevFilters, recent, searches });
+      const baseline = ask(q, live, shortlist, {
+        prevFilters,
+        currentResultIds,
+        signedNdas: Object.keys(nda),
+        recent,
+        searches,
+      });
       ui.pushTurn(q, { ...baseline, answer: "" }, { streaming: true });
 
       const controller = new AbortController();
@@ -105,6 +113,7 @@ export function useAssistant() {
           body: JSON.stringify({
             query: q,
             prevFilters,
+            currentResultIds,
             shortlist,
             recent,
             searches,
@@ -175,6 +184,7 @@ export function useAssistant() {
                 notes: Array.isArray(ev.notes) ? (ev.notes as string[]) : baseline.notes,
                 followUps: Array.isArray(ev.followUps) ? (ev.followUps as string[]) : baseline.followUps,
                 insights: (ev.insights as AssistantAnswer["insights"]) ?? baseline.insights,
+                relaxations: Array.isArray(ev.relaxations) ? (ev.relaxations as AssistantAnswer["relaxations"]) : baseline.relaxations,
                 action: (ev.action as AssistantAnswer["action"]) ?? baseline.action,
                 engine: engine === "gemini" ? "llm" : "local",
               };
@@ -187,8 +197,11 @@ export function useAssistant() {
               if (!ttftMs) ttftMs = Math.max(1, Math.round(performance.now() - tStart));
               engine = ev.engine === "gemini" ? "gemini" : "local";
               model = typeof ev.model === "string" ? ev.model : model;
+              const working = (ev.working as AssistantAnswer["working"]) ?? baseline.working;
               if (typeof ev.answer === "string" && ev.answer.trim()) {
-                currentAnswer = { ...currentAnswer, answer: ev.answer.trim(), engine: engine === "gemini" ? "llm" : "local" };
+                currentAnswer = { ...currentAnswer, answer: ev.answer.trim(), working, engine: engine === "gemini" ? "llm" : "local" };
+              } else if (working) {
+                currentAnswer = { ...currentAnswer, working };
               }
               if (ev.usage && typeof ev.usage === "object") {
                 finalUsage = ev.usage as UsagePayload;

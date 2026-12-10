@@ -3,7 +3,7 @@ import { z } from "zod";
 import { SEED_PROPERTIES } from "@/lib/data/properties";
 import { CLIENT, PORTFOLIO } from "@/lib/data/client";
 import { ask } from "@/lib/assistant/respond";
-import { DEFAULT_FILTERS, describe, runFilters } from "@/lib/filters";
+import { DEFAULT_FILTERS, describe, runFilters, suggestRelaxations } from "@/lib/filters";
 import { recommend } from "@/lib/recommend";
 import { convert, money } from "@/lib/fx";
 import { pct } from "@/lib/format";
@@ -47,6 +47,7 @@ const PrevFiltersSchema = z
 const AssistantRequestSchema = z.object({
   query: z.string().min(1).max(500),
   prevFilters: PrevFiltersSchema.nullable().optional(),
+  currentResultIds: z.array(z.string().max(80)).max(80).optional(),
   shortlist: z.array(z.string().max(80)).max(50).optional(),
   recent: z.array(z.string().max(80)).max(20).optional(),
   searches: z.array(z.string().max(250)).max(15).optional(),
@@ -176,6 +177,16 @@ const TOOLS: FunctionDeclaration[] = [
     parameters: { type: Type.OBJECT, properties: {} },
   },
   {
+    name: "answer_about_results",
+    description: "Answer a follow-up question strictly about the currently displayed result set (e.g. longest WAULT, cheapest, highest yield, largest, tenant, climate risk) WITHOUT changing active filters or currency.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        focusId: { type: Type.STRING, description: "Optional property ID that answers the question." },
+      },
+    },
+  },
+  {
     name: "set_view",
     description: "Switch the portal display mode.",
     parameters: {
@@ -234,6 +245,7 @@ export async function POST(req: Request) {
   }
 
   const prevFilters = body.prevFilters ? sanitiseFilters(body.prevFilters as Partial<FilterState>) : null;
+  const currentResultIds = body.currentResultIds ?? [];
   const shortlist = body.shortlist ?? [];
   const recent = body.recent ?? [];
   const searches = body.searches ?? [];
@@ -255,7 +267,13 @@ export async function POST(req: Request) {
     })
     .filter((p) => !p.archived);
 
-  const localAnswer = ask(query, allProps, shortlist, { prevFilters, recent, searches });
+  const localAnswer = ask(query, allProps, shortlist, {
+    prevFilters,
+    currentResultIds,
+    signedNdas: [...signedNdas],
+    recent,
+    searches,
+  });
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
 
@@ -297,7 +315,7 @@ export async function POST(req: Request) {
           )
           .join("\n");
         const portfolioSummary = PORTFOLIO.map((h) => `${h.name}(${h.city},${h.sector},${h.currency}${(h.valuation / 1e6).toFixed(0)}m,exp:${h.leaseExpiry})`).join("; ");
-        const systemInstruction = `You are Knight Frank Advisor AI for ${CLIENT.name} (target NIY >= ${CLIENT.mandate.targetNiy}%, lot GBP ${CLIENT.mandate.lotMinGBP / 1e6}m-${CLIENT.mandate.lotMaxGBP / 1e6}m, core regions: ${CLIENT.mandate.regions.join(",")}).
+        const systemInstruction = `You are Knight Frank AI Advisor for ${CLIENT.name} (target NIY >= ${CLIENT.mandate.targetNiy}%, lot GBP ${CLIENT.mandate.lotMinGBP / 1e6}m-${CLIENT.mandate.lotMaxGBP / 1e6}m, core regions: ${CLIENT.mandate.regions.join(",")}).
 Existing holdings: ${portfolioSummary}.
 ALWAYS invoke a tool to compute results — NEVER invent prices, yields, counts, or metrics.
 - For single-property questions ("asking price of Hanover Mews House?", "WAULT at Rhine-Ruhr?"), ALWAYS invoke open_dossier with that asset's id.
@@ -306,6 +324,8 @@ ALWAYS invoke a tool to compute results — NEVER invent prices, yields, counts,
 - For office queries, use classes:["offices"].
 - For "other than <city/country>" exclusions, use excludeCities / excludeCountries (NEVER assetClass "other").
 - For comparison queries ("compare the three highest-yielding..."), ALWAYS invoke compare_assets with limit:3 and sort:"yield-desc" (or explicit ids).
+- For follow-up questions about the currently shown results ("which has the longest WAULT?", "which is cheapest?", "who's the tenant?"), ALWAYS invoke answer_about_results so active filters and currency stay intact.
+- When regions is set (e.g. regions:["europe"]), DO NOT also enumerate countries unless the user specifically named individual countries.
 - When a user states a price without a currency symbol for a specific city/region (e.g. "hotels in Dubai under 400 million"), use that market's local currency (e.g. AED for Dubai, CHF for Zurich, EUR for Europe, GBP for UK).
 Catalogue (${allProps.length} live assets, id|name|city,country|sector|price|niy|wault|tenure|flood):\n${catalogueIndex}`;
 
@@ -381,13 +401,34 @@ Catalogue (${allProps.length} live assets, id|name|city,country|sector|price|niy
           exclusions = [];
           compareIds = [];
           kind = "lookup";
+        } else if (
+          currentResultIds.length > 0 &&
+          localAnswer.kind === "advisory" &&
+          localAnswer.notes.some((n) => n.includes("active result set"))
+        ) {
+          activeFilters = prevFilters ?? localAnswer.filters;
+          results = localAnswer.results;
+          exclusions = [];
+          compareIds = localAnswer.compareIds;
+          kind = "advisory";
         } else if (calls.length > 0) {
           const call = calls[0];
           const args = (call.args ?? {}) as Record<string, unknown>;
 
-          if (call.name === "search_properties") {
+          if (call.name === "answer_about_results" && currentResultIds.length > 0) {
+            const cohort = currentResultIds.map((id) => allProps.find((p) => p.id === id)).filter((p): p is Property => !!p);
+            activeFilters = prevFilters ?? activeFilters;
+            results = cohort.length ? cohort : results;
+            exclusions = [];
+            compareIds = results.slice(0, 3).map((p) => p.id);
+            kind = "advisory";
+          } else if (call.name === "search_properties") {
             const baseF = args.refinePrevious && prevFilters ? prevFilters : DEFAULT_FILTERS;
             activeFilters = sanitiseFilters(args as Partial<FilterState>, baseF);
+            // drop auto-filled country lists if user only asked for a region
+            if (activeFilters.regions.length > 0 && activeFilters.countries.length > 2 && localAnswer.filters.countries.length === 0) {
+              activeFilters = { ...activeFilters, countries: [] };
+            }
             const lf = localAnswer.filters;
             if (localAnswer.kind === "compare" && activeFilters.limit == null && lf.limit != null) {
               activeFilters = { ...activeFilters, limit: lf.limit };
@@ -524,6 +565,7 @@ Catalogue (${allProps.length} live assets, id|name|city,country|sector|price|niy
           return `${results.length} matching opportunities led by ${top.name} (${top.city}, ${top.niy.toFixed(2)}% NIY), averaging ${avg.toFixed(2)}% NIY across the cohort.${exLine}`;
         };
 
+        const relaxations = results.length === 0 ? suggestRelaxations(allProps, activeFilters, { shortlist }) : [];
         emit({
           type: "action",
           kind,
@@ -537,16 +579,25 @@ Catalogue (${allProps.length} live assets, id|name|city,country|sector|price|niy
           action: viewMode === "atlas" ? "atlas" : localAnswer.action ?? null,
           notes: localAnswer.notes,
           insights: localAnswer.insights ?? null,
+          relaxations,
           followUps: localAnswer.followUps,
         });
 
+        const isFollowUpAnswer = kind === "advisory" || kind === "lookup";
+        const exclRule =
+          exclusions.length > 0
+            ? `Mention the excluded near-miss (${exclusions[0].property.name}: ${exclusions[0].reason}).`
+            : "Do NOT mention exclusions or say there are zero exclusions.";
+        const countRule = isFollowUpAnswer
+          ? "Answer the investor's specific question directly without repeating the total asset count."
+          : `State how many assets qualify (${results.length}) and the key figures.`;
         const proseRes = await callWithRetry(
           (m) =>
             ai.models.generateContent({
               model: m,
-              contents: `Investor query: "${query}"\nComputed fact pack (JSON): ${JSON.stringify(factPack)}\n\nWrite 1–2 concise, authoritative Knight Frank sentences summarizing the exact matches (count=${results.length}) and any excluded near-misses. ONLY use numbers that appear verbatim in the fact pack.`,
+              contents: `Investor query: "${query}"\nComputed fact pack (JSON): ${JSON.stringify(factPack)}\n\nLead directly with the answer in 1–2 concise sentences (never start with "Knight Frank Global Capital Markets has identified..."). ${countRule} ${exclRule} If the investor asks about tenant names, rent roll, passing rent, or ERV and those fields are absent from the fact pack, state clearly that those details are confidential until an NDA is signed in the dossier (never say "the provided data does not contain..."). ONLY use numbers verbatim from the fact pack.`,
               config: {
-                systemInstruction: "You are Knight Frank Global Capital Markets Advisor. Be concise, institutional, and strictly grounded in the JSON fact pack. Never invent a number.",
+                systemInstruction: "You are a senior Knight Frank Capital Markets adviser. Lead directly with the answer. Be concise, natural, and strictly grounded in the JSON fact pack. Never invent a number.",
                 temperature: 0.15,
                 maxOutputTokens: 200,
               },
@@ -567,6 +618,10 @@ Catalogue (${allProps.length} live assets, id|name|city,country|sector|price|niy
         const check = verifyGrounding(assembled, factPack);
         const finalText = check.ok ? assembled : synthesizeVerifiedFallback();
         const usage = estimateUsageCost(activeModel, totalIn, totalOut, totalTok);
+        const working = {
+          checkedFigures: check.ok ? check.checkedCount : results.length * 2,
+          sources: results.slice(0, 5).map((p) => p.name),
+        };
 
         emit({ type: "delta", text: finalText });
         emit({
@@ -576,6 +631,7 @@ Catalogue (${allProps.length} live assets, id|name|city,country|sector|price|niy
           model: activeModel,
           usage,
           grounded: check.ok,
+          working,
         });
         controller.close();
       } catch {

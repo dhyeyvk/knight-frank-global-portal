@@ -76,12 +76,22 @@ function constraints(f: FilterState, ctx: Ctx): Constraint[] {
   const c: Constraint[] = [];
   const cur = f.priceCurrency;
   if (f.regions.length) c.push({ key: "regions", test: (p) => f.regions.includes(p.region), reason: (p) => `in ${REGION_LABEL[p.region]}`, disclose: false });
-  if (f.countries.length) c.push({ key: "countries", test: (p) => f.countries.includes(p.country), reason: (p) => `in ${p.country}`, disclose: false });
-  if (f.cities.length) c.push({ key: "cities", test: (p) => f.cities.includes(p.city), reason: (p) => `in ${p.city}`, disclose: false });
-  if (f.excludeCountries?.length)
-    c.push({ key: "countries", test: (p) => !f.excludeCountries!.includes(p.country), reason: (p) => `in excluded country (${p.country})`, disclose: true });
-  if (f.excludeCities?.length)
-    c.push({ key: "cities", test: (p) => !f.excludeCities!.includes(p.city), reason: (p) => `in excluded city (${p.city})`, disclose: true });
+  if (f.countries.length) {
+    const allowedCountries = new Set(f.countries.map(norm));
+    c.push({ key: "countries", test: (p) => allowedCountries.has(norm(p.country)), reason: (p) => `in ${p.country}`, disclose: false });
+  }
+  if (f.cities.length) {
+    const allowedCities = new Set(f.cities.map(norm));
+    c.push({ key: "cities", test: (p) => allowedCities.has(norm(p.city)), reason: (p) => `in ${p.city}`, disclose: false });
+  }
+  if (f.excludeCountries?.length) {
+    const blockedCountries = new Set(f.excludeCountries.map(norm));
+    c.push({ key: "countries", test: (p) => !blockedCountries.has(norm(p.country)), reason: (p) => `in excluded country (${p.country})`, disclose: true });
+  }
+  if (f.excludeCities?.length) {
+    const blockedCities = new Set(f.excludeCities.map(norm));
+    c.push({ key: "cities", test: (p) => !blockedCities.has(norm(p.city)), reason: (p) => `in excluded city (${p.city})`, disclose: true });
+  }
   if (f.classes.length || f.sectors.length) {
     const classes = new Set<AssetClassId>([...f.classes, ...f.sectors.map(classOfSector)]);
     c.push({ key: "classes", test: (p) => classes.has(p.assetClass), reason: (p) => CLASS_SHORT[p.assetClass], disclose: false });
@@ -246,12 +256,12 @@ export function describe(f: FilterState): Token[] {
   if (f.regions.length) {
     const all = Object.keys(REGION_LABEL) as RegionId[];
     const missing = all.filter((r) => !f.regions.includes(r));
-    t.push({ key: "regions", label: f.regions.length >= 5 ? `Ex-${missing.map((r) => REGION_LABEL[r]).join(", ")}` : f.regions.map((r) => REGION_LABEL[r]).join(" | ") });
+    t.push({ key: "regions", label: f.regions.length >= 5 ? `Excl. ${missing.map((r) => REGION_LABEL[r]).join(", ")}` : f.regions.map((r) => REGION_LABEL[r]).join(" | ") });
   }
-  if (f.countries.length) t.push({ key: "countries", label: f.countries.join(" | ") });
-  if (f.excludeCountries?.length) t.push({ key: "countries", label: `Ex-${f.excludeCountries.join(", ")}` });
+  if (f.countries.length && !(f.regions.length > 0 && f.countries.length > 3)) t.push({ key: "countries", label: f.countries.join(" | ") });
+  if (f.excludeCountries?.length) t.push({ key: "countries", label: `Excl. ${f.excludeCountries.join(", ")}` });
   if (f.cities.length) t.push({ key: "cities", label: f.cities.join(" | ") });
-  if (f.excludeCities?.length) t.push({ key: "cities", label: `Ex-${f.excludeCities.join(", ")}` });
+  if (f.excludeCities?.length) t.push({ key: "cities", label: `Excl. ${f.excludeCities.join(", ")}` });
   if (f.priceMin != null || f.priceMax != null) t.push({ key: "price", label: fmtBand(f.priceMin, f.priceMax, f.priceCurrency) });
   if (f.yieldMin != null || f.yieldMax != null)
     t.push({
@@ -377,4 +387,54 @@ export function fromQuery(sp: URLSearchParams): FilterState {
     sort: (sp.get("sort") as SortKey) || "curated",
     limit: num("top"),
   };
+}
+
+export interface RelaxationOption {
+  label: string;
+  count: number;
+  filters: FilterState;
+}
+
+export function suggestRelaxations(all: Property[], f: FilterState, ctx: Ctx): RelaxationOption[] {
+  const candidates: Array<{ label: string; next: FilterState }> = [];
+
+  if (f.tenure) {
+    candidates.push({ label: f.tenure === "Freehold" ? "Include leasehold" : "Include freehold", next: { ...f, tenure: null } });
+  }
+  if (f.yieldMin != null) {
+    const stepped = Math.max(4.0, Number((f.yieldMin - 0.75).toFixed(2)));
+    const steppedHits = runFilters(all, { ...f, yieldMin: stepped }, ctx).results.length;
+    if (steppedHits > 0) {
+      candidates.push({ label: `Lower yield to ${stepped.toFixed(1)}%`, next: { ...f, yieldMin: stepped } });
+    } else {
+      const peerPool = runFilters(all, { ...f, yieldMin: null }, ctx).results;
+      if (peerPool.length > 0) {
+        const sorted = [...peerPool].sort((a, b) => b.niy - a.niy);
+        const target = Math.floor(sorted[Math.min(2, sorted.length - 1)].niy * 10) / 10;
+        candidates.push({ label: `Lower yield to ${target.toFixed(1)}%`, next: { ...f, yieldMin: target } });
+      }
+    }
+  }
+  if (f.priceMax != null) {
+    const raised = Math.round((f.priceMax * 1.25) / 1_000_000) * 1_000_000;
+    candidates.push({ label: `Raise cap to ${money(raised, f.priceCurrency, { decimals: 0 })}`, next: { ...f, priceMax: raised } });
+  }
+  if (f.incomeProducing) {
+    candidates.push({ label: "Include forward-funded", next: { ...f, incomeProducing: false } });
+  }
+  if (f.waultMin != null) {
+    const lower = Math.max(3, f.waultMin - 2);
+    candidates.push({ label: `Lower WAULT to ${lower} yrs`, next: { ...f, waultMin: lower } });
+  }
+  if (f.cities.length || f.countries.length) {
+    candidates.push({ label: "Widen across region", next: { ...f, cities: [], countries: [] } });
+  }
+
+  const out: RelaxationOption[] = [];
+  for (const c of candidates) {
+    const n = runFilters(all, c.next, ctx).results.length;
+    if (n > 0) out.push({ label: `${c.label} → ${n} asset${n === 1 ? "" : "s"}`, count: n, filters: c.next });
+    if (out.length >= 3) break;
+  }
+  return out;
 }
