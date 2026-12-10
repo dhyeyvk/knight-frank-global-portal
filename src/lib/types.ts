@@ -130,7 +130,7 @@ export interface FilterState {
   limit: number | null;
 }
 
-export type ActivityKind = "login" | "view" | "shortlist" | "unshortlist" | "im" | "nda" | "enquiry" | "search" | "compare" | "admin" | "ic";
+export type ActivityKind = "login" | "view" | "shortlist" | "unshortlist" | "im" | "nda" | "enquiry" | "search" | "compare" | "admin" | "ic" | "share";
 
 export interface ActivityEntry {
   id: string;

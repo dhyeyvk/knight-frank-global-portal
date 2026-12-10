@@ -8,6 +8,15 @@ import { DEFAULT_FILTERS } from "./filters";
 import type { AssistantAnswer } from "./assistant/respond";
 import { uid } from "./format";
 
+export interface SavedSearch {
+  id: string;
+  name: string;
+  query: string;
+  filters: FilterState;
+  createdAt: string;
+  lastCount: number;
+}
+
 interface PortalState {
   session: { email: string; org: string; at: string } | null;
   adminSession: { email: string; role: string; at: string } | null;
@@ -27,9 +36,12 @@ interface PortalState {
   enquiries: Enquiry[];
   activity: ActivityEntry[];
   searches: string[];
+  savedSearches: SavedSearch[];
   published: Property[];
   overrides: Record<string, { archived?: boolean; restricted?: boolean }>;
   view: ViewMode;
+  presentationMode: boolean;
+  lastVisitAt: string | null;
 
   signIn: (email: string, org: string) => void;
   signOut: () => void;
@@ -51,10 +63,15 @@ interface PortalState {
   logIm: (p: Property) => void;
   addEnquiry: (e: Enquiry, p: Property) => void;
   logSearch: (q: string, results: number) => void;
+  saveSearch: (name: string, query: string, filters: FilterState, matchCount: number) => void;
+  removeSavedSearch: (id: string) => void;
+  ackSavedSearch: (id: string, matchCount: number) => void;
   log: (kind: ActivityKind, label: string, propertyId?: string) => void;
   publish: (p: Property) => void;
   setOverride: (id: string, patch: { archived?: boolean; restricted?: boolean }) => void;
   setView: (v: ViewMode) => void;
+  setPresentationMode: (on: boolean) => void;
+  recordVisit: () => void;
   resetDemo: () => void;
 }
 
@@ -77,9 +94,12 @@ const initial = {
   enquiries: [] as Enquiry[],
   activity: [] as ActivityEntry[],
   searches: [] as string[],
+  savedSearches: [] as SavedSearch[],
   published: [] as Property[],
   overrides: {} as Record<string, { archived?: boolean; restricted?: boolean }>,
   view: "plates" as ViewMode,
+  presentationMode: false,
+  lastVisitAt: null as string | null,
 };
 
 const now = () => new Date().toISOString();
@@ -134,8 +154,14 @@ export const usePortal = create<PortalState>()(
       },
       setCompare: (ids) => set({ compare: ids.slice(0, 3) }),
       markViewed: (p) => {
+        const last = get().activity[0];
+        const isDup =
+          last &&
+          last.kind === "view" &&
+          last.propertyId === p.id &&
+          Date.now() - new Date(last.at).getTime() < 30_000;
         set({ recent: [p.id, ...get().recent.filter((x) => x !== p.id)].slice(0, 8) });
-        get().log("view", `Viewed ${p.name}`, p.id);
+        if (!isDup) get().log("view", `Viewed ${p.name}`, p.id);
       },
       signNda: (p) => {
         set({ nda: { ...get().nda, [p.id]: now() } });
@@ -153,6 +179,14 @@ export const usePortal = create<PortalState>()(
         set({ searches: [q, ...get().searches.filter((s) => s !== q)].slice(0, 6) });
         get().log("search", `Asked: “${q}” → ${results} result${results === 1 ? "" : "s"}`);
       },
+      saveSearch: (name, query, filters, matchCount) => {
+        const entry: SavedSearch = { id: uid("ss"), name: name.trim() || query.slice(0, 42), query, filters, createdAt: now(), lastCount: matchCount };
+        set({ savedSearches: [entry, ...(get().savedSearches ?? []).filter((s) => s.query !== query)].slice(0, 8) });
+        get().log("search", `Saved alert: “${entry.name}” (${matchCount})`);
+      },
+      removeSavedSearch: (id) => set({ savedSearches: (get().savedSearches ?? []).filter((s) => s.id !== id) }),
+      ackSavedSearch: (id, matchCount) =>
+        set({ savedSearches: (get().savedSearches ?? []).map((s) => (s.id === id ? { ...s, lastCount: matchCount } : s)) }),
       log: (kind, label, propertyId) => set({ activity: [{ id: uid("a"), kind, label, propertyId, at: now() }, ...get().activity].slice(0, 80) }),
       publish: (p) => {
         set({ published: [p, ...get().published] });
@@ -160,6 +194,8 @@ export const usePortal = create<PortalState>()(
       },
       setOverride: (id, patch) => set({ overrides: { ...get().overrides, [id]: { ...get().overrides[id], ...patch } } }),
       setView: (view) => set({ view }),
+      setPresentationMode: (presentationMode) => set({ presentationMode }),
+      recordVisit: () => set({ lastVisitAt: now() }),
       resetDemo: () => set({ ...initial, session: get().session }),
     }),
     { name: "kf-portal-v1", storage: createJSONStorage(() => localStorage), version: 1 },

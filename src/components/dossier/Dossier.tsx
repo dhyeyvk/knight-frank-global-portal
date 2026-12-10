@@ -9,6 +9,12 @@ import { ArchText, KFMark, Logo, SampleNote } from "../brand/Brand";
 import { PropertyCard } from "../portal/PropertyCard";
 import { EnquiryModal } from "./EnquiryModal";
 import { ICPanel } from "./ICPanel";
+import {
+  DealTracker,
+  DossierAnalyticsTabs,
+  IncomeTimeline,
+  ShareColleagueButton,
+} from "./DossierPanels";
 import { useBook } from "@/lib/repository";
 import { usePortal, useUI } from "@/lib/store";
 import { CLASS_LABEL, REGION_LABEL, partnerById } from "@/lib/data/taxonomy";
@@ -164,6 +170,7 @@ function DossierView({ p }: { p: Property }) {
           </div>
 
           <div className="flex items-center gap-2">
+            <ShareColleagueButton p={p} />
             <PillButton variant="surface" size="sm" active={comparing} activeTone="crimson" onClick={() => toggleCompare(p.id)}>
               {comparing ? "✓ Compare" : "+ Compare"}
             </PillButton>
@@ -339,13 +346,15 @@ function DossierView({ p }: { p: Property }) {
             <dl className="mt-7 grid grid-cols-2 border-t border-stone">
               <Spec k="Asking price" v={displayMoney(p.askingPrice, p.currency, reporting)} sub={reporting !== "native" && reporting !== p.currency ? money(p.askingPrice, p.currency) : undefined} />
               <Spec k="Net initial yield" v={pct(p.niy)} accent />
-              <Spec k={p.incomeProducing ? "Net income p.a." : "Net income on PC"} v={displayMoney(p.netIncome, p.currency, reporting, 2)} />
+              <Spec k={p.incomeProducing ? "Net income p.a." : "Net income on practical completion"} v={displayMoney(p.netIncome, p.currency, reporting, 2)} />
               <Spec k={`Size (${p.areaBasis})`} v={area(p, { short: true })} sub={area(p, { both: true }).split(" | ")[1]} />
               <Spec k="Asset class" v={CLASS_LABEL[p.assetClass]} sub={p.sector} />
               <Spec k="Tenure" v={p.tenure} sub={p.tenureDetail} />
               <Spec k="WAULT" v={years(p.waultYears)} sub={`${p.tenantsCount} ${p.tenantsCount === 1 ? "occupier" : "occupiers"}`} />
               <Spec k="Occupancy & ESG" v={`${p.occupancy}% | EPC ${p.esg.epc}`} sub={`${p.esg.rating} | ${p.incomeProducing ? "Income-producing" : "Pre-let"}`} />
             </dl>
+
+            <DealTracker p={p} ndaSigned={unlocked} imDownloaded={!!imAt} />
 
             <div className="mt-8">
               <SegmentedPills
@@ -485,7 +494,7 @@ function DossierView({ p }: { p: Property }) {
                       body: JSON.stringify({ propertyId: p.id }),
                     });
                   } catch {
-                    // Demo continuity: proceed with local state if offline
+                    // keep going with local state if offline
                   }
                   signNda(p);
                   setTab("data");
@@ -498,7 +507,7 @@ function DossierView({ p }: { p: Property }) {
                   <span className="text-stone-500">{imAt ? "✓" : "PDF"}</span>
                 </PillButton>
                 <PillButton variant="surface" size="lg" onClick={() => setIcOpen(true)} className="w-full justify-between">
-                  <span>Convene IC</span>
+                  <span>Investment Committee</span>
                   <span className="text-crimson">3 voices</span>
                 </PillButton>
               </div>
@@ -519,6 +528,8 @@ function DossierView({ p }: { p: Property }) {
                 </div>
               </div>
             </div>
+
+            <DossierAnalyticsTabs p={p} live={live} reporting={reporting} />
           </aside>
         </section>
 
@@ -709,6 +720,7 @@ function DataRoom({ p, unlocked }: { p: Property; unlocked: boolean }) {
             </tbody>
           </table>
         </div>
+        <IncomeTimeline p={p} />
         <p className="mt-4 text-[13px] leading-relaxed text-charcoal/85">
           <span className="label mr-2 text-crimson">Covenant</span>
           {c.covenant} {c.commentary}

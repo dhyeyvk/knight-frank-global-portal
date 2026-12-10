@@ -12,6 +12,21 @@ import { PillButton } from "../ui/PillButton";
 
 const TOPICS = ["Further information", "Site inspection", "Pricing & process", "Full data room"];
 
+function partnerSlots(office: string): string[] {
+  const tz = /Dubai|Abu Dhabi/i.test(office)
+    ? "GST"
+    : /Singapore|Hong Kong/i.test(office)
+      ? "SGT"
+      : /Sydney/i.test(office)
+        ? "AEDT"
+        : /New York/i.test(office)
+          ? "EST"
+          : /Frankfurt|Paris|Zurich/i.test(office)
+            ? "CET"
+            : "GMT";
+  return [`Tomorrow 10:00 ${tz}`, `Tomorrow 15:30 ${tz}`, `Thu 11:00 ${tz}`];
+}
+
 export function EnquiryModal({
   open,
   onClose,
@@ -34,10 +49,13 @@ export function EnquiryModal({
     initialMessage ?? `We would like to discuss pricing guidance and process timetable for ${p.name}.`,
   );
   const [sent, setSent] = useState<string | null>(null);
+  const [slot, setSlot] = useState<string | null>(null);
+  const slots = partnerSlots(partner.office);
 
   useEffect(() => {
     if (!open) return;
     setSent(null);
+    setSlot(null);
     setTopic(initialTopic && TOPICS.includes(initialTopic) ? initialTopic : TOPICS[0]);
     setMsg(initialMessage ?? `We would like to discuss pricing guidance and process timetable for ${p.name}.`);
     const onKey = (e: KeyboardEvent) => {
@@ -50,7 +68,8 @@ export function EnquiryModal({
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const reference = ref("ENQ");
-    addEnquiry({ id: uid("e"), propertyId: p.id, partnerId: partner.id, topic, message: msg, at: new Date().toISOString(), reference }, p);
+    const fullMsg = slot ? `${msg.trim()}\n\nPreferred call slot: ${slot}` : msg;
+    addEnquiry({ id: uid("e"), propertyId: p.id, partnerId: partner.id, topic, message: fullMsg, at: new Date().toISOString(), reference }, p);
     setSent(reference);
     notify("Enquiry sent", `${partner.name} | ref ${reference}`);
   };
@@ -82,6 +101,9 @@ export function EnquiryModal({
                 </h2>
                 <p className="mt-4 max-w-[30ch] text-[14px] leading-relaxed text-steel">
                   Routed directly to the partner leading <span className="font-medium text-charcoal">{p.name}</span>.
+                </p>
+                <p className="mt-3 max-w-[30ch] text-[12px] leading-relaxed text-stone-500">
+                  Your enquiry is handled within Knight Frank&apos;s network of 740 offices across 50+ territories. Typically replies within one working day.
                 </p>
               </div>
               <div className="mt-10 flex items-center gap-4 border-t border-stone pt-5">
@@ -142,10 +164,27 @@ export function EnquiryModal({
                       className="mt-2 w-full resize-none border-0 border-b border-charcoal/25 bg-transparent pb-2 text-[14.5px] leading-relaxed outline-none transition-colors focus:border-crimson"
                     />
                   </label>
+                  <div className="block">
+                    <span className="label text-stone-500">Book a call ({partner.office}) — optional</span>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {slots.map((s) => (
+                        <PillButton
+                          key={s}
+                          variant="surface"
+                          size="xs"
+                          active={slot === s}
+                          activeTone="obsidian"
+                          onClick={() => setSlot((cur) => (cur === s ? null : s))}
+                        >
+                          {s}
+                        </PillButton>
+                      ))}
+                    </div>
+                  </div>
                   <div className="flex items-center justify-between pt-2">
-                    <span className="label label-light text-stone-500">Direct advisory</span>
+                    <span className="label label-light text-stone-500">Typically replies within 1 working day</span>
                     <PillButton type="submit" variant="solid" size="lg">
-                      Send enquiry →
+                      {slot ? "Book call & send →" : "Send enquiry →"}
                     </PillButton>
                   </div>
                 </form>

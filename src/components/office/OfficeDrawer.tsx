@@ -11,6 +11,7 @@ import { convert, displayMoney, money, type ReportingCurrency } from "@/lib/fx";
 import { clock, pct, timeAgo } from "@/lib/format";
 import { formatGbpCost, formatLatency } from "@/lib/ai/pricing";
 import { recommend } from "@/lib/recommend";
+import { downloadShortlistBriefing } from "@/lib/briefing-pdf";
 import { Logo, SampleNote } from "../brand/Brand";
 import { PillButton, SegmentedPills } from "../ui/PillButton";
 import type { ActivityKind, AssetClassId } from "@/lib/types";
@@ -34,6 +35,7 @@ const KIND_LABEL: Record<ActivityKind, string> = {
   compare: "Compare",
   admin: "Admin",
   ic: "IC Memo",
+  share: "Shared",
 };
 
 const PREFERRED_COUNTRIES: { value: string; label: string }[] = [
@@ -152,6 +154,8 @@ function Mandate() {
   const setMandateLotMaxGBP = usePortal((s) => s.setMandateLotMaxGBP);
   const reporting = usePortal((s) => s.reporting);
   const setReporting = usePortal((s) => s.setReporting);
+  const presentationMode = usePortal((s) => s.presentationMode);
+  const setPresentationMode = usePortal((s) => s.setPresentationMode);
   const resetDemo = usePortal((s) => s.resetDemo);
   const openDossier = useUI((s) => s.openDossier);
   const notify = useUI((s) => s.notify);
@@ -376,17 +380,32 @@ function Mandate() {
             ]}
           />
         </div>
-        <PillButton
-          variant="soft"
-          size="xs"
-          onClick={() => {
-            resetDemo();
-            fetch("/api/nda", { method: "DELETE" }).catch(() => {});
-            notify("Demo reset", "Session preferences and activity restored.");
-          }}
-        >
-          Reset demo
-        </PillButton>
+        <div className="flex flex-wrap items-center gap-2">
+          <PillButton
+            variant="surface"
+            size="xs"
+            active={presentationMode}
+            activeTone="obsidian"
+            onClick={() => {
+              const next = !presentationMode;
+              setPresentationMode(next);
+              notify(next ? "Presentation mode on" : "Presentation mode off", next ? "Custom cursor & magnetic effects disabled." : "Full motion restored.");
+            }}
+          >
+            {presentationMode ? "Presentation mode: On" : "Presentation mode"}
+          </PillButton>
+          <PillButton
+            variant="soft"
+            size="xs"
+            onClick={() => {
+              resetDemo();
+              fetch("/api/nda", { method: "DELETE" }).catch(() => {});
+              notify("Demo reset", "Session preferences and activity restored.");
+            }}
+          >
+            Reset demo
+          </PillButton>
+        </div>
       </section>
     </div>
   );
@@ -683,6 +702,11 @@ function Saved() {
     );
   };
 
+  const reporting = usePortal((s) => s.reporting);
+  const notify = useUI((s) => s.notify);
+  const visibleShortlist = shortlist
+    .map((id) => byId.get(id))
+    .filter((p): p is NonNullable<typeof p> => !!p && !p.archived);
   const visibleCompareCount = compare.filter((id) => {
     const p = byId.get(id);
     return !!p && !p.archived;
@@ -709,7 +733,21 @@ function Saved() {
         <List ids={compare} empty="Select two or three assets to compare." />
       </section>
       <section>
-        <div className="label text-stone-500">Shortlist</div>
+        <div className="flex items-center justify-between">
+          <div className="label text-stone-500">Shortlist</div>
+          {visibleShortlist.length > 0 && (
+            <PillButton
+              variant="surface"
+              size="xs"
+              onClick={() => {
+                downloadShortlistBriefing(visibleShortlist, reporting);
+                notify("CIO Briefing PDF ready", `${visibleShortlist.length} shortlisted assets exported.`);
+              }}
+            >
+              CIO Briefing PDF →
+            </PillButton>
+          )}
+        </div>
         <List ids={shortlist} empty="Nothing shortlisted yet." />
       </section>
       <section>
