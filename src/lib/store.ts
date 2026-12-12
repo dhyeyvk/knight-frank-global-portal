@@ -6,6 +6,7 @@ import type { ActivityEntry, ActivityKind, Enquiry, FilterState, Property, ViewM
 import type { ReportingCurrency } from "./fx";
 import { DEFAULT_FILTERS } from "./filters";
 import type { AssistantAnswer } from "./assistant/respond";
+import type { AiEngine, AiProviderPref } from "./ai/pricing";
 import { uid } from "./format";
 
 export interface SavedSearch {
@@ -41,6 +42,7 @@ interface PortalState {
   overrides: Record<string, { archived?: boolean; restricted?: boolean }>;
   view: ViewMode;
   presentationMode: boolean;
+  aiProvider: AiProviderPref;
   lastVisitAt: string | null;
 
   signIn: (email: string, org: string) => void;
@@ -71,6 +73,7 @@ interface PortalState {
   setOverride: (id: string, patch: { archived?: boolean; restricted?: boolean }) => void;
   setView: (v: ViewMode) => void;
   setPresentationMode: (on: boolean) => void;
+  setAiProvider: (p: AiProviderPref) => void;
   recordVisit: () => void;
   resetDemo: () => void;
 }
@@ -99,6 +102,7 @@ const initial = {
   overrides: {} as Record<string, { archived?: boolean; restricted?: boolean }>,
   view: "plates" as ViewMode,
   presentationMode: false,
+  aiProvider: "auto" as AiProviderPref,
   lastVisitAt: null as string | null,
 };
 
@@ -195,6 +199,7 @@ export const usePortal = create<PortalState>()(
       setOverride: (id, patch) => set({ overrides: { ...get().overrides, [id]: { ...get().overrides[id], ...patch } } }),
       setView: (view) => set({ view }),
       setPresentationMode: (presentationMode) => set({ presentationMode }),
+      setAiProvider: (aiProvider) => set({ aiProvider }),
       recordVisit: () => set({ lastVisitAt: now() }),
       resetDemo: () => set({ ...initial, session: get().session }),
     }),
@@ -203,11 +208,12 @@ export const usePortal = create<PortalState>()(
 );
 
 export interface QueryTelemetry {
-  engine: "gemini" | "local";
+  engine: AiEngine;
   model: string;
   latencyMs: number;
   ttftMs: number;
   inputTokens: number;
+  cachedTokens?: number;
   outputTokens: number;
   totalTokens: number;
   costGbp: number;
@@ -233,6 +239,7 @@ export interface AiSessionTotals {
 interface UIState {
   filters: FilterState;
   dossierId: string | null;
+  dossierIntent: { loupeMode?: "structure" | "climate"; openIc?: boolean } | null;
   compareOpen: boolean;
   office: null | "mandate" | "portfolio" | "activity" | "saved";
   dockOpen: boolean;
@@ -240,11 +247,12 @@ interface UIState {
   answer: AssistantAnswer | null;
   thread: AdvisorTurn[];
   aiSession: AiSessionTotals;
-  lastEngine: "gemini" | "local";
+  lastEngine: AiEngine;
   toast: { id: string; title: string; body?: string } | null;
   lensPulse: number;
   setFilters: (f: FilterState | ((f: FilterState) => FilterState)) => void;
-  openDossier: (id: string | null) => void;
+  openDossier: (id: string | null, intent?: { loupeMode?: "structure" | "climate"; openIc?: boolean } | null) => void;
+  clearDossierIntent: () => void;
   setCompareOpen: (v: boolean) => void;
   setOffice: (v: UIState["office"]) => void;
   setDockOpen: (v: boolean) => void;
@@ -260,6 +268,7 @@ interface UIState {
 export const useUI = create<UIState>()((set, get) => ({
   filters: DEFAULT_FILTERS,
   dossierId: null,
+  dossierIntent: null,
   compareOpen: false,
   office: null,
   dockOpen: false,
@@ -271,8 +280,9 @@ export const useUI = create<UIState>()((set, get) => ({
   toast: null,
   lensPulse: 0,
   setFilters: (f) => set({ filters: typeof f === "function" ? f(get().filters) : f }),
-  openDossier: (dossierId) =>
-    set(dossierId ? { dossierId, dockOpen: false, refineOpen: false, office: null } : { dossierId }),
+  openDossier: (dossierId, intent = null) =>
+    set(dossierId ? { dossierId, dossierIntent: intent, dockOpen: false, refineOpen: false, office: null } : { dossierId: null, dossierIntent: null }),
+  clearDossierIntent: () => set({ dossierIntent: null }),
   setCompareOpen: (compareOpen) =>
     set(compareOpen ? { compareOpen: true, dockOpen: false, refineOpen: false, office: null } : { compareOpen: false }),
   setOffice: (office) =>
@@ -306,7 +316,7 @@ export const useUI = create<UIState>()((set, get) => ({
       lastEngine: t.engine,
       aiSession: {
         queries: s.aiSession.queries + 1,
-        liveQueries: s.aiSession.liveQueries + (t.engine === "gemini" ? 1 : 0),
+        liveQueries: s.aiSession.liveQueries + (t.engine !== "local" ? 1 : 0),
         totalLatencyMs: s.aiSession.totalLatencyMs + t.latencyMs,
         totalCostGbp: s.aiSession.totalCostGbp + t.costGbp,
         totalTokens: s.aiSession.totalTokens + t.totalTokens,

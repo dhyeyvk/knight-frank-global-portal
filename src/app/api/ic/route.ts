@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import { Type } from "@google/genai";
 import { z } from "zod";
 import { SEED_PROPERTIES } from "@/lib/data/properties";
 import { CLIENT } from "@/lib/data/client";
@@ -6,9 +6,19 @@ import { convert, money } from "@/lib/fx";
 import { pct, years } from "@/lib/format";
 import { mandateScore } from "@/lib/recommend";
 import { evaluateReverseUnderwriting } from "@/lib/underwrite";
-import { DEFAULT_GEMINI_MODEL, estimateUsageCost } from "@/lib/ai/pricing";
+import { estimateUsageCost, type AiProviderPref } from "@/lib/ai/pricing";
 import { verifyGrounding } from "@/lib/ai/grounding";
 import { readSignedNdasFromRequest } from "@/lib/ai/nda-cookie";
+import {
+  getGeminiClient,
+  getGeminiModelCandidates,
+  getOpenAIClient,
+  getOpenAIModelCandidates,
+  isModelNotFoundError,
+  isRetryableProviderError,
+  resolveProviderOrder,
+  withTimeout,
+} from "@/lib/ai/provider";
 import type { Property } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -17,6 +27,7 @@ const IcRequestSchema = z.object({
   propertyId: z.string().min(1).max(80).optional(),
   property: z.record(z.string(), z.unknown()).optional(),
   ndaSigned: z.boolean().optional(),
+  provider: z.enum(["auto", "openai", "gemini", "local"]).optional(),
 });
 
 const ChairSchema = z.object({
@@ -103,7 +114,7 @@ function deterministicDebate(p: Property, ndaSigned: boolean) {
   const risk = `Primary underwriting discipline centres on pricing and physical resilience. ${priceRisk} Flood exposure is rated ${p.climate.floodBand} (physical risk score ${p.climate.physicalRiskScore}/100) and ${climateWarn} ${p.waultYears < 6 ? `A ${years(p.waultYears)} WAULT introduces near-term re-letting risk.` : `Income duration (${years(p.waultYears)}) still requires close covenant verification upon NDA.`}`;
 
   let vote: ChairDecision["vote"] = "Approve";
-  if (p.niy < m.targetNiy - 0.65 || p.climate.floodBand === "High" && p.niy < m.targetNiy) {
+  if (p.niy < m.targetNiy - 0.65 || (p.climate.floodBand === "High" && p.niy < m.targetNiy)) {
     vote = "Decline";
   } else if (uw.offMandate || p.climate.crremStrandingYear !== null || !ndaSigned || p.tenure === "Leasehold") {
     vote = "Approve with conditions";
@@ -154,8 +165,15 @@ export async function POST(req: Request) {
   const serverSigned = readSignedNdasFromRequest(req);
   const ndaSigned = !prop.restricted || serverSigned.has(prop.id);
   const det = deterministicDebate(prop, ndaSigned);
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+  const providerOrder = resolveProviderOrder((parsed.data.provider ?? null) as AiProviderPref | null);
+
+  const PARTNER_SYS =
+    "You are The Partner at Knight Frank Global Capital Markets presenting the institutional bull case to an Investment Committee. Maximum 110 words. Crisp prose only (no bullet points). Use ONLY numbers from the JSON fact pack. Never invent a figure.";
+  const RISK_SYS =
+    "You are The Risk Officer for an institutional sovereign investor presenting the bear case to an Investment Committee (WAULT, yield vs target, FX, flood, heat stress, CRREM stranding). Maximum 110 words. Crisp prose only (no bullets). Use ONLY numbers from the JSON fact pack.";
+  const CHAIR_SYS =
+    "You are Meridian Sovereign Partners' Investment Committee Chair. Weigh both voices and issue a disciplined institutional vote with concrete conditions and concise memo.";
+  const factJson = JSON.stringify(det.pack);
 
   const stream = new ReadableStream({
     async start(controller) {
@@ -172,155 +190,251 @@ export async function POST(req: Request) {
           const words = text.split(" ");
           for (let i = 0; i < words.length; i += 4) {
             emit({ type: "delta", voice, text: (i > 0 ? " " : "") + words.slice(i, i + 4).join(" ") });
-            await sleep(18);
+            await sleep(16);
           }
           emit({ type: "voice-done", voice, text });
         }
         emit({ type: "voice-start", voice: "chair" });
-        await sleep(60);
+        await sleep(50);
         emit({ type: "chair", decision: det.chair });
         emit({ type: "done", engine: "local", model: "deterministic-ic", usage: null });
       };
 
-      if (!apiKey) {
-        await streamFallback();
-        controller.close();
-        return;
-      }
-
-      try {
-        const ai = new GoogleGenAI({ apiKey });
-        emit({ type: "meta", engine: "gemini", model });
-
-        let totalIn = 0;
-        let totalOut = 0;
-        let totalTok = 0;
-
-        let activeModel = model;
-        const callWithRetry = async <T,>(fn: (m: string) => Promise<T>): Promise<T> => {
+      const runOpenAI = async (): Promise<boolean> => {
+        const client = getOpenAIClient();
+        if (!client) return false;
+        for (const model of getOpenAIModelCandidates()) {
           try {
-            return await Promise.race([
-              fn(activeModel),
-              new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), 12_000)),
-            ]);
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            const backup = activeModel === "gemini-3.1-flash-lite" ? "gemini-3.5-flash-lite" : "gemini-3.1-flash-lite";
-            if (msg.includes("503") || msg.includes("UNAVAILABLE") || msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED")) {
-              activeModel = backup;
-              return await Promise.race([
-                fn(activeModel),
-                new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), 12_000)),
-              ]);
-            }
-            throw err;
-          }
-        };
+            let totalIn = 0;
+            let totalCached = 0;
+            let totalOut = 0;
+            let totalTok = 0;
 
-        const runVoice = async (voice: "partner" | "risk", systemInstruction: string, prompt: string, fallbackText: string) => {
-          emit({ type: "voice-start", voice });
-          const res = await callWithRetry((m) =>
-            ai.models.generateContentStream({
-              model: m,
-              contents: prompt,
-              config: { systemInstruction, temperature: 0.25, maxOutputTokens: 220 },
-            }),
-          );
-          let full = "";
-          let vIn = 0,
-            vOut = 0,
-            vTot = 0;
-          for await (const chunk of res) {
-            const t = chunk.text ?? "";
-            if (t) {
-              full += t;
-              emit({ type: "delta", voice, text: t });
-            }
-            if (chunk.usageMetadata) {
-              vIn = chunk.usageMetadata.promptTokenCount ?? vIn;
-              vOut = ((chunk.usageMetadata.candidatesTokenCount ?? 0) + (chunk.usageMetadata.thoughtsTokenCount ?? 0)) || vOut;
-              vTot = chunk.usageMetadata.totalTokenCount ?? vIn + vOut;
-            }
-          }
-          totalIn += vIn;
-          totalOut += vOut;
-          totalTok += vTot;
+            const runVoice = async (voice: "partner" | "risk", instructions: string, input: string, fallbackText: string) => {
+              emit({ type: "voice-start", voice });
+              const s = await withTimeout(
+                client.responses.create({
+                  model,
+                  instructions,
+                  input,
+                  temperature: 0.25,
+                  max_output_tokens: 220,
+                  stream: true,
+                }),
+                12_000,
+                req.signal,
+              );
+              let full = "";
+              for await (const ev of s) {
+                if (ev.type === "response.output_text.delta" && ev.delta) {
+                  full += ev.delta;
+                  emit({ type: "delta", voice, text: ev.delta });
+                } else if (ev.type === "response.completed" && ev.response?.usage) {
+                  totalIn += ev.response.usage.input_tokens ?? 0;
+                  totalCached += ev.response.usage.input_tokens_details?.cached_tokens ?? 0;
+                  totalOut += ev.response.usage.output_tokens ?? 0;
+                  totalTok += ev.response.usage.total_tokens ?? 0;
+                }
+              }
+              const check = verifyGrounding(full, det.pack);
+              const safe = check.ok && full.trim() ? full.trim() : fallbackText;
+              emit({ type: "voice-done", voice, text: safe, grounded: check.ok });
+              return safe;
+            };
 
-          const check = verifyGrounding(full, det.pack);
-          const safe = check.ok ? full.trim() : fallbackText;
-          emit({ type: "voice-done", voice, text: safe, grounded: check.ok });
-          return safe;
-        };
+            emit({ type: "meta", engine: "openai", model });
+            const partnerText = await runVoice("partner", PARTNER_SYS, `Fact pack:\n${factJson}\n\nPresent the bull case for Meridian Sovereign Partners.`, det.partner);
+            const riskText = await runVoice("risk", RISK_SYS, `Fact pack:\n${factJson}\n\nPartner's bull case:\n${partnerText}\n\nPresent the bear case and underwriting risks.`, det.risk);
 
-        const factJson = JSON.stringify(det.pack);
-        const partnerText = await runVoice(
-          "partner",
-          "You are The Partner at Knight Frank Global Capital Markets presenting the institutional bull case to an Investment Committee. Maximum 110 words. Crisp prose only (no bullet points). Use ONLY numbers from the JSON fact pack. Never invent a figure.",
-          `Fact pack:\n${factJson}\n\nPresent the bull case for Meridian Sovereign Partners.`,
-          det.partner,
-        );
-
-        const riskText = await runVoice(
-          "risk",
-          "You are The Risk Officer for an institutional sovereign investor presenting the bear case to an Investment Committee (WAULT, yield vs target, FX, flood, heat stress, CRREM stranding). Maximum 110 words. Crisp prose only (no bullets). Use ONLY numbers from the JSON fact pack.",
-          `Fact pack:\n${factJson}\n\nPartner's bull case:\n${partnerText}\n\nPresent the bear case and underwriting risks.`,
-          det.risk,
-        );
-
-        emit({ type: "voice-start", voice: "chair" });
-        const chairRes = await callWithRetry((m) =>
-          ai.models.generateContent({
-            model: m,
-            contents: `Fact pack:\n${factJson}\n\nPartner (Bull):\n${partnerText}\n\nRisk Officer (Bear):\n${riskText}\n\nDeliver Meridian's Chair decision as strict JSON. Use ONLY numbers from the fact pack.`,
-            config: {
-              systemInstruction: "You are Meridian Sovereign Partners' Investment Committee Chair. Weigh both voices and issue a disciplined institutional vote with concrete conditions and concise memo.",
-              responseMimeType: "application/json",
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  vote: { type: Type.STRING, enum: ["Approve", "Approve with conditions", "Decline"] },
-                  conditions: { type: Type.ARRAY, items: { type: Type.STRING } },
-                  memo: {
-                    type: Type.OBJECT,
-                    properties: {
-                      thesis: { type: Type.STRING },
-                      risks: { type: Type.STRING },
-                      recommendation: { type: Type.STRING },
+            emit({ type: "voice-start", voice: "chair" });
+            const chairRes = await withTimeout(
+              client.responses.create({
+                model,
+                instructions: CHAIR_SYS,
+                input: `Fact pack:\n${factJson}\n\nPartner (Bull):\n${partnerText}\n\nRisk Officer (Bear):\n${riskText}\n\nDeliver Meridian's Chair decision as strict JSON. Use ONLY numbers from the fact pack.`,
+                temperature: 0.15,
+                max_output_tokens: 420,
+                text: {
+                  format: {
+                    type: "json_schema",
+                    name: "ic_chair_decision",
+                    strict: true,
+                    schema: {
+                      type: "object",
+                      properties: {
+                        vote: { type: "string", enum: ["Approve", "Approve with conditions", "Decline"] },
+                        conditions: { type: "array", items: { type: "string" } },
+                        memo: {
+                          type: "object",
+                          properties: {
+                            thesis: { type: "string" },
+                            risks: { type: "string" },
+                            recommendation: { type: "string" },
+                          },
+                          required: ["thesis", "risks", "recommendation"],
+                          additionalProperties: false,
+                        },
+                      },
+                      required: ["vote", "conditions", "memo"],
+                      additionalProperties: false,
                     },
-                    required: ["thesis", "risks", "recommendation"],
                   },
                 },
-                required: ["vote", "conditions", "memo"],
-              },
-              temperature: 0.15,
-              maxOutputTokens: 420,
-            },
-          }),
-        );
+              }),
+              12_000,
+              req.signal,
+            );
 
-        if (chairRes.usageMetadata) {
-          totalIn += chairRes.usageMetadata.promptTokenCount ?? 0;
-          totalOut += (chairRes.usageMetadata.candidatesTokenCount ?? 0) + (chairRes.usageMetadata.thoughtsTokenCount ?? 0);
-          totalTok += chairRes.usageMetadata.totalTokenCount ?? 0;
+            if (chairRes.usage) {
+              totalIn += chairRes.usage.input_tokens ?? 0;
+              totalCached += chairRes.usage.input_tokens_details?.cached_tokens ?? 0;
+              totalOut += chairRes.usage.output_tokens ?? 0;
+              totalTok += chairRes.usage.total_tokens ?? 0;
+            }
+
+            let decision: ChairDecision = det.chair;
+            try {
+              const pDecision = ChairSchema.parse(JSON.parse(chairRes.output_text ?? "{}"));
+              const combined = `${pDecision.memo.thesis} ${pDecision.memo.risks} ${pDecision.memo.recommendation} ${pDecision.conditions.join(" ")}`;
+              if (verifyGrounding(combined, det.pack).ok) decision = pDecision;
+            } catch {
+              decision = det.chair;
+            }
+
+            const usage = estimateUsageCost(model, totalIn, totalOut, totalTok, totalCached);
+            emit({ type: "chair", decision });
+            emit({ type: "done", engine: "openai", model, usage });
+            return true;
+          } catch (err) {
+            if (isModelNotFoundError(err) || isRetryableProviderError(err)) continue;
+            return false;
+          }
         }
+        return false;
+      };
 
-        let decision: ChairDecision = det.chair;
-        try {
-          const parsed = ChairSchema.parse(JSON.parse(chairRes.text ?? "{}"));
-          const combined = `${parsed.memo.thesis} ${parsed.memo.risks} ${parsed.memo.recommendation} ${parsed.conditions.join(" ")}`;
-          if (verifyGrounding(combined, det.pack).ok) decision = parsed;
-        } catch {
-          decision = det.chair;
+      const runGemini = async (): Promise<boolean> => {
+        const ai = getGeminiClient();
+        if (!ai) return false;
+        for (const model of getGeminiModelCandidates()) {
+          try {
+            emit({ type: "meta", engine: "gemini", model });
+            let totalIn = 0;
+            let totalOut = 0;
+            let totalTok = 0;
+
+            const runVoice = async (voice: "partner" | "risk", systemInstruction: string, prompt: string, fallbackText: string) => {
+              emit({ type: "voice-start", voice });
+              const res = await withTimeout(
+                ai.models.generateContentStream({
+                  model,
+                  contents: prompt,
+                  config: { systemInstruction, temperature: 0.25, maxOutputTokens: 220 },
+                }),
+                12_000,
+                req.signal,
+              );
+              let full = "";
+              let vIn = 0;
+              let vOut = 0;
+              let vTot = 0;
+              for await (const chunk of res) {
+                const t = chunk.text ?? "";
+                if (t) {
+                  full += t;
+                  emit({ type: "delta", voice, text: t });
+                }
+                if (chunk.usageMetadata) {
+                  vIn = chunk.usageMetadata.promptTokenCount ?? vIn;
+                  vOut = ((chunk.usageMetadata.candidatesTokenCount ?? 0) + (chunk.usageMetadata.thoughtsTokenCount ?? 0)) || vOut;
+                  vTot = chunk.usageMetadata.totalTokenCount ?? vIn + vOut;
+                }
+              }
+              totalIn += vIn;
+              totalOut += vOut;
+              totalTok += vTot;
+              const check = verifyGrounding(full, det.pack);
+              const safe = check.ok && full.trim() ? full.trim() : fallbackText;
+              emit({ type: "voice-done", voice, text: safe, grounded: check.ok });
+              return safe;
+            };
+
+            const partnerText = await runVoice("partner", PARTNER_SYS, `Fact pack:\n${factJson}\n\nPresent the bull case for Meridian Sovereign Partners.`, det.partner);
+            const riskText = await runVoice("risk", RISK_SYS, `Fact pack:\n${factJson}\n\nPartner's bull case:\n${partnerText}\n\nPresent the bear case and underwriting risks.`, det.risk);
+
+            emit({ type: "voice-start", voice: "chair" });
+            const chairRes = await withTimeout(
+              ai.models.generateContent({
+                model,
+                contents: `Fact pack:\n${factJson}\n\nPartner (Bull):\n${partnerText}\n\nRisk Officer (Bear):\n${riskText}\n\nDeliver Meridian's Chair decision as strict JSON. Use ONLY numbers from the fact pack.`,
+                config: {
+                  systemInstruction: CHAIR_SYS,
+                  responseMimeType: "application/json",
+                  responseSchema: {
+                    type: Type.OBJECT,
+                    properties: {
+                      vote: { type: Type.STRING, enum: ["Approve", "Approve with conditions", "Decline"] },
+                      conditions: { type: Type.ARRAY, items: { type: Type.STRING } },
+                      memo: {
+                        type: Type.OBJECT,
+                        properties: {
+                          thesis: { type: Type.STRING },
+                          risks: { type: Type.STRING },
+                          recommendation: { type: Type.STRING },
+                        },
+                        required: ["thesis", "risks", "recommendation"],
+                      },
+                    },
+                    required: ["vote", "conditions", "memo"],
+                  },
+                  temperature: 0.15,
+                  maxOutputTokens: 420,
+                },
+              }),
+              12_000,
+              req.signal,
+            );
+
+            if (chairRes.usageMetadata) {
+              totalIn += chairRes.usageMetadata.promptTokenCount ?? 0;
+              totalOut += (chairRes.usageMetadata.candidatesTokenCount ?? 0) + (chairRes.usageMetadata.thoughtsTokenCount ?? 0);
+              totalTok += chairRes.usageMetadata.totalTokenCount ?? 0;
+            }
+
+            let decision: ChairDecision = det.chair;
+            try {
+              const pDecision = ChairSchema.parse(JSON.parse(chairRes.text ?? "{}"));
+              const combined = `${pDecision.memo.thesis} ${pDecision.memo.risks} ${pDecision.memo.recommendation} ${pDecision.conditions.join(" ")}`;
+              if (verifyGrounding(combined, det.pack).ok) decision = pDecision;
+            } catch {
+              decision = det.chair;
+            }
+
+            const usage = estimateUsageCost(model, totalIn, totalOut, totalTok);
+            emit({ type: "chair", decision });
+            emit({ type: "done", engine: "gemini", model, usage });
+            return true;
+          } catch (err) {
+            if (isModelNotFoundError(err) || isRetryableProviderError(err)) continue;
+            return false;
+          }
         }
+        return false;
+      };
 
-        const usage = estimateUsageCost(model, totalIn, totalOut, totalTok);
-        emit({ type: "chair", decision });
-        emit({ type: "done", engine: "gemini", model, usage });
-        controller.close();
+      try {
+        for (const prov of providerOrder) {
+          const ok = prov === "openai" ? await runOpenAI() : await runGemini();
+          if (ok) {
+            controller.close();
+            return;
+          }
+        }
       } catch {
-        await streamFallback();
-        controller.close();
+        // fall back cleanly
       }
+      await streamFallback();
+      controller.close();
     },
   });
 

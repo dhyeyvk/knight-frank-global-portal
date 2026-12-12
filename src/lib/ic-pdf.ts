@@ -2,6 +2,7 @@
 
 import type { Property } from "./types";
 import type { ChairDecision } from "@/app/api/ic/route";
+import type { AiEngine } from "./ai/pricing";
 import { money } from "./fx";
 import { pct, years } from "./format";
 import { CLIENT } from "./data/client";
@@ -14,7 +15,7 @@ const PLASTER: [number, number, number] = [246, 242, 235];
 
 export async function downloadICMemo(
   p: Property,
-  data: { partner: string; risk: string; chair: ChairDecision; engine: "gemini" | "local" },
+  data: { partner: string; risk: string; chair: ChairDecision; engine: AiEngine },
 ) {
   const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ unit: "mm", format: "a4" });
@@ -143,7 +144,8 @@ export async function downloadICMemo(
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7);
   doc.setTextColor(...STEEL);
-  doc.text(`ILLUSTRATIVE SAMPLE DATA  |  ENGINE: ${data.engine === "gemini" ? "GEMINI LIVE" : "OFFLINE ENGINE"}`, M, H - 10);
+  const engLabel = data.engine === "openai" ? "OPENAI LIVE" : data.engine === "gemini" ? "GEMINI FAILOVER" : "OFFLINE ENGINE";
+  doc.text(`ILLUSTRATIVE SAMPLE DATA  |  ENGINE: ${engLabel}`, M, H - 10);
   doc.text("KNIGHT FRANK GLOBAL CAPITAL MARKETS  |  PAGE 1 OF 1", W - M, H - 10, { align: "right" });
 
   doc.save(`Knight-Frank-IC-Memo-${p.name.replace(/[^a-z0-9]+/gi, "-")}.pdf`);

@@ -1,5 +1,6 @@
 import type { Property } from "./types";
 import type { MandatePrefs } from "./recommend";
+export type { MandatePrefs };
 import { CLIENT } from "./data/client";
 import { convert } from "./fx";
 

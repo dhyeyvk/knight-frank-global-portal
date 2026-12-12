@@ -1,4 +1,4 @@
-import type { FilterState, Property } from "../types";
+import type { FilterState, Property, ViewMode } from "../types";
 import { DEFAULT_FILTERS, describe, runFilters, suggestRelaxations, type Exclusion, type RelaxationOption, type Token } from "../filters";
 import { convert, money } from "../fx";
 import { area, pct, years } from "../format";
@@ -6,12 +6,19 @@ import { REGIONS, REGION_LABEL } from "../data/taxonomy";
 import { recommend } from "../recommend";
 import { CLIENT } from "../data/client";
 import { parseQuery, type Metric } from "./parse";
+import { analyzePortfolioGap, buildAllocation, stressTestAssets, type AllocationBasket, type StressTestResult } from "../ai/tools";
 
 export interface AdvisorInsight {
   label: string;
   value: string;
   sub?: string;
   accent?: boolean;
+}
+
+export interface AdvisorUiAction {
+  type: "shortlist" | "compare" | "open_ic" | "climate_loupe" | "set_view";
+  ids?: string[];
+  mode?: ViewMode;
 }
 
 export interface AssistantAnswer {
@@ -31,6 +38,10 @@ export interface AssistantAnswer {
   insights?: AdvisorInsight[];
   relaxations?: RelaxationOption[];
   working?: { checkedFigures: number; sources: string[] };
+  allocation?: AllocationBasket | null;
+  stressTest?: StressTestResult | null;
+  steps?: string[];
+  uiAction?: AdvisorUiAction | null;
   action?: "reset" | "atlas" | "shortlist-top";
   engine: "local" | "llm";
 }
@@ -47,6 +58,12 @@ export const ADVISORY_PROMPTS = [
   "Yields by region overview",
   "Strongest ESG & BREEAM assets",
   "Data centres with a WAULT above 9 years",
+];
+
+export const SHOWCASE_PROMPTS = [
+  "Build me a £300m diversified Europe & Middle East portfolio yielding above 6.2%, freehold only, zero high flood risk.",
+  "Stress-test the top 3 UK offices if exit yields widen by 50bps — which holds the best 10-year IRR?",
+  "Compare Meridian's existing portfolio against the live book: where are we under-allocated and what fills the gap?",
 ];
 
 export const BRIEF_PROMPTS = STARTER_SCREENS;
@@ -232,6 +249,97 @@ export function ask(
       focus: null,
       followUps: ["What fits Meridian's mandate right now?", "Yields by region overview", "Compare top 3 UK offices"],
       action: "reset",
+    };
+  }
+
+  const qLow = query.toLowerCase();
+  if (/\b(build|deploy|allocate|construct|assemble)\b.*\b(portfolio|basket|allocation|£|\$|€|\d+\s*(?:m|bn))\b/i.test(qLow) || /\bportfolio\b.*\b(£|\$|€)\s*\d+/i.test(qLow)) {
+    const budgetMatch = qLow.match(/(£|\$|€|aed\s*)?(\d+(?:\.\d+)?)\s*(bn|b|m|million|billion)/i);
+    let budgetGBP = 300_000_000;
+    if (budgetMatch) {
+      const val = Number(budgetMatch[2]) * (/^(bn|b|billion)$/i.test(budgetMatch[3]) ? 1e9 : 1e6);
+      const sym = (budgetMatch[1] ?? "").trim().toLowerCase();
+      const cur = sym === "€" ? "EUR" : sym === "$" ? "USD" : sym.startsWith("aed") ? "AED" : "GBP";
+      budgetGBP = convert(val, cur, "GBP");
+    }
+    const { basket, properties } = buildAllocation(all, {
+      budgetGBP,
+      targetYieldPct: parsed.filters.yieldMin,
+      regions: parsed.filters.regions.length ? parsed.filters.regions : undefined,
+      classes: parsed.filters.classes.length ? parsed.filters.classes : undefined,
+      sectors: parsed.filters.sectors.length ? parsed.filters.sectors : undefined,
+      excludeLeasehold: parsed.filters.tenure === "Freehold" || /\bno\s+leasehold|freehold\s+only|exclud\w*\s+leasehold\b/.test(qLow),
+      lowFloodOnly: /\bno\s+high\s+flood|zero\s+high\s+flood|low\s+flood\b/.test(qLow),
+      crremAlignedOnly: parsed.filters.crremAlignedOnly,
+    });
+    if (properties.length > 0) {
+      return {
+        ...base,
+        kind: "advisory",
+        answer: `Constructed a ${properties.length}-asset basket deploying ${basket.totalCostFormatted} (${basket.utilizationPct}% of ${basket.budgetFormatted}) at ${basket.blendedNiyPct.toFixed(2)}% blended NIY and ${basket.blendedWaultYears.toFixed(1)} yrs WAULT (${basket.annualIncomeFormatted} p.a. income).`,
+        tokens: describe(parsed.filters),
+        results: properties,
+        exclusions: [],
+        avgYield: basket.blendedNiyPct,
+        totalValueGBP: basket.totalCostGBP,
+        compareIds: properties.slice(0, 3).map((p) => p.id),
+        focus: null,
+        allocation: basket,
+        steps: ["Screened eligible assets", `Optimised ${basket.budgetFormatted} allocation`, `Verified ${properties.length}-asset blended metrics`],
+        followUps: ["Compare this basket", "Stress-test these assets +50bps exit", "Shortlist top 3"],
+      };
+    }
+  }
+
+  if (/\b(stress[\s-]*test|exit\s+yield\s+widen|widen\w*\s+by\s+\d+\s*bps|irr\s+under\s+stress|shock)\b/i.test(qLow)) {
+    const bpsMatch = qLow.match(/([+-]?\d+)\s*bps/i);
+    const shiftBps = bpsMatch ? Number(bpsMatch[1]) : 50;
+    const fxMatch = qLow.match(/fx[^0-9+-]*([+-]?\d+)\s*%/i);
+    const fxShift = fxMatch ? Number(fxMatch[1]) : 0;
+    const cohort =
+      parsed.filters.regions.length || parsed.filters.classes.length || parsed.filters.sectors.length
+        ? runFilters(all, { ...parsed.filters, sort: parsed.filters.sort === "curated" ? "yield-desc" : parsed.filters.sort, limit: parsed.filters.limit ?? 3 }, { shortlist }).results
+        : (context?.currentResultIds?.length
+            ? context.currentResultIds.map((id) => all.find((p) => p.id === id)).filter((p): p is Property => !!p).slice(0, 3)
+            : all.slice(0, 3));
+    if (cohort.length > 0) {
+      const stress = stressTestAssets(cohort, { exitYieldShiftBps: shiftBps, fxShiftPct: fxShift });
+      const lead = stress.rows[0];
+      return {
+        ...base,
+        kind: "advisory",
+        answer: `Under a +${stress.exitYieldShiftBps}bps exit-yield shock (${stress.rentGrowthPct}% p.a. rent growth), ${lead.name} holds the highest 10-year unlevered IRR at ${lead.stressedIrrPct.toFixed(2)}% (vs ${lead.baseIrrPct.toFixed(2)}% base, ${lead.irrDeltaBps}bps).`,
+        tokens: describe(parsed.filters),
+        results: cohort,
+        exclusions: [],
+        avgYield: cohort.reduce((s, p) => s + p.niy, 0) / cohort.length,
+        totalValueGBP: cohort.reduce((s, p) => s + convert(p.askingPrice, p.currency, "GBP"), 0),
+        compareIds: cohort.slice(0, 3).map((p) => p.id),
+        focus: null,
+        stressTest: stress,
+        steps: ["Selected comparison cohort", `Ran 10-yr DCF (+${stress.exitYieldShiftBps}bps exit)`, "Ranked by stressed IRR"],
+        followUps: ["Compare these assets", "What if we get a 5% price discount?", "Which has the lowest flood risk?"],
+      };
+    }
+  }
+
+  if (/\b(under[\s-]*allocated|portfolio\s+gap|existing\s+portfolio.*fill|fill\s+the\s+gap|existing\s+holdings.*book)\b/i.test(qLow)) {
+    const { analysis, properties } = analyzePortfolioGap(all);
+    const avg = properties.length ? properties.reduce((s, p) => s + p.niy, 0) / properties.length : null;
+    const totalValueGBP = properties.reduce((s, p) => s + convert(p.askingPrice, p.currency, "GBP"), 0);
+    return {
+      ...base,
+      kind: "advisory",
+      answer: `${CLIENT.short}'s ${analysis.portfolioCount}-asset portfolio (${analysis.portfolioValueFormatted}, ${analysis.portfolioWeightedYieldPct.toFixed(2)}% weighted yield) is under-allocated to ${analysis.underAllocatedRegions.join(", ") || "target regions"} and ${analysis.underAllocatedClasses.join(", ") || "core sectors"}. Top gap-filling matches are led by ${properties[0]?.name ?? "—"} (${properties[0] ? pct(properties[0].niy) : "—"}).`,
+      tokens: [{ key: "text", label: "Portfolio gap analysis" }],
+      results: properties,
+      exclusions: [],
+      avgYield: avg,
+      totalValueGBP,
+      compareIds: properties.slice(0, 3).map((p) => p.id),
+      focus: null,
+      steps: ["Audited Meridian owned portfolio", "Mapped mandate under-allocations", "Matched gap-filling live opportunities"],
+      followUps: ["Compare the top 3", "Build a £250m allocation from these", "Check near-term lease expiries"],
     };
   }
 

@@ -2,6 +2,7 @@ import { SEED_PROPERTIES } from "../src/lib/data/properties";
 import { ask } from "../src/lib/assistant/respond";
 import { evaluateReverseUnderwriting, priceForTargetNIY, unleveredIRR } from "../src/lib/underwrite";
 import { verifyGrounding } from "../src/lib/ai/grounding";
+import { analyzePortfolioGap, buildAllocation, stressTestAssets } from "../src/lib/ai/tools";
 
 type Case = { q: string; expect: string[]; kind?: string; excluded?: string[]; ordered?: boolean; briefPrompt?: boolean };
 
@@ -140,6 +141,35 @@ async function main() {
   const dataOk = ukInd.length >= 3 && vienna?.partnerId === "p-eu-htl";
   if (!dataOk) failed++;
   console.log(`${dataOk ? "PASS" : "FAIL"}  UK Industrial depth (${ukInd.length} assets) & Vienna partner (${vienna?.partnerId})`);
+
+  const alloc = buildAllocation(SEED_PROPERTIES, {
+    budgetGBP: 300_000_000,
+    targetYieldPct: 6.2,
+    regions: ["europe", "middle-east"],
+    excludeLeasehold: true,
+    lowFloodOnly: true,
+  });
+  const allocOk =
+    alloc.properties.length >= 2 &&
+    alloc.basket.totalCostGBP <= 315_000_000 &&
+    alloc.basket.blendedNiyPct >= 6.2 &&
+    alloc.properties.every((p) => p.tenure === "Freehold" && p.climate.floodBand !== "High");
+  if (!allocOk) failed++;
+  console.log(`${allocOk ? "PASS" : "FAIL"}  Allocation tool (${alloc.properties.length} assets, ${alloc.basket.totalCostFormatted}, blended ${alloc.basket.blendedNiyPct}% NIY)`);
+
+  const ukOffices = SEED_PROPERTIES.filter((p) => p.region === "uk" && p.assetClass === "offices").sort((a, b) => b.niy - a.niy).slice(0, 3);
+  const stress = stressTestAssets(ukOffices, { exitYieldShiftBps: 50 });
+  const stressOk =
+    stress.rows.length === 3 &&
+    stress.rows.every((r) => r.stressedIrrPct < r.baseIrrPct && r.irrDeltaBps < 0) &&
+    stress.rows[0].stressedIrrPct >= stress.rows[1].stressedIrrPct;
+  if (!stressOk) failed++;
+  console.log(`${stressOk ? "PASS" : "FAIL"}  Stress test tool (leader=${stress.rows[0]?.name} @ ${stress.rows[0]?.stressedIrrPct}% IRR, ${stress.rows[0]?.irrDeltaBps}bps)`);
+
+  const gap = analyzePortfolioGap(SEED_PROPERTIES);
+  const gapOk = gap.properties.length === 4 && gap.analysis.portfolioCount > 0 && gap.analysis.portfolioValueGBP > 0;
+  if (!gapOk) failed++;
+  console.log(`${gapOk ? "PASS" : "FAIL"}  Portfolio gap tool (${gap.properties.length} recommendations, under-allocated=${gap.analysis.underAllocatedRegions.join("/") || "none"})`);
 
   const liveUrl = process.env.VERIFY_LIVE_URL;
   if (liveUrl) {
