@@ -59,7 +59,13 @@ export function PropertyCard({ p, index = 0, size = "md" }: { p: Property; index
               sizes="(min-width: 1280px) 32vw, (min-width: 768px) 48vw, 100vw"
               className="object-cover transition-transform duration-[1.35s] ease-[cubic-bezier(.19,1,.22,1)] group-hover:scale-[1.05]"
             />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-obsidian/28 via-transparent to-transparent opacity-60 transition-opacity duration-500 group-hover:opacity-35" />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-obsidian/35 via-transparent to-transparent opacity-60 transition-opacity duration-500 group-hover:opacity-80" />
+            <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-20 hidden translate-y-1.5 items-center justify-between text-[10.5px] font-medium tracking-[0.03em] text-limewash/95 opacity-0 transition-all duration-200 ease-[cubic-bezier(.19,1,.22,1)] [@media(hover:hover)]:flex [@media(hover:hover)]:group-hover:translate-y-0 [@media(hover:hover)]:group-hover:opacity-100">
+              <span className="rounded-full bg-obsidian/70 px-2.5 py-1 backdrop-blur-md">
+                {p.waultYears.toFixed(1)} yr WAULT | EPC {p.esg.epc} | {p.climate.floodBand} flood
+              </span>
+              <span className="rounded-full bg-crimson/90 px-2.5 py-1 text-white">Inspect →</span>
+            </div>
           </div>
         </button>
 

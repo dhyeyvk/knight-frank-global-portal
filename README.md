@@ -25,27 +25,29 @@ Then open **`http://localhost:3200`** (desktop `1440×900` looks best, though ta
 
 ---
 
-## Turning On Live Gemini AI (Optional)
+## Turning On Live OpenAI + Gemini Failover (Optional)
 
-The portal works out of the box even with no API key because every AI route has a deterministic offline fallback. If you want to test the live Google Gemini layer locally:
+The portal works out of the box even with no API keys because every AI route has a deterministic offline fallback. For live AI, it defaults to **OpenAI primary with automatic Gemini failover** (and you can also switch between `OpenAI → Gemini`, `Gemini`, and `Offline` inside Private Office):
 
-1. Grab a free key from Google AI Studio (`https://aistudio.google.com/apikey`).
-2. Copy `.env.example` to `.env.local` (gitignored, server-only):
+1. Copy `.env.example` to `.env.local` (gitignored, server-only):
    ```env
+   AI_PROVIDER=auto
+   OPENAI_API_KEY=your_openai_key
+   OPENAI_MODEL=gpt-5.4-mini
    GEMINI_API_KEY=your_google_ai_studio_key
    GEMINI_MODEL=gemini-3.5-flash-lite
    ```
-3. Rebuild and restart (`npm run build && npm run start -- -p 3200`).
+2. Rebuild and restart (`npm run build && npm run start -- -p 3200`).
 
-With a key set, **Ask Knight Frank AI Advisor (`⌘K`)** uses Gemini function calling over the local filter engine, supports follow-up questions on current results without dropping filters, audits every number against computed TypeScript fact packs (*Show your working*), and tracks session cost/latency in Private Office. **Investment Committee View** streams all three voices (ending with a Zod-validated JSON verdict), and **Reverse Underwriting** adds a grounded one-line summary. Without a key, or if the API times out, everything falls back quietly to the local engine with identical filtering and math.
+With keys set, **Ask Knight Frank AI Advisor (`⌘K`)** uses OpenAI Responses API function calling with prompt caching over 10 deterministic TypeScript real-estate tools (including capital allocation baskets, 10-year DCF stress testing, portfolio gap audits, and live workspace actions), audits every number against computed fact packs (*Show your working*), and fails over cleanly to Gemini or the local engine if anything goes wrong. **Investment Committee View** streams all three voices (ending with a strict JSON-schema Chair verdict), and **Reverse Underwriting** adds a grounded one-line summary.
 
 ---
 
 ## Quick Verification Commands
 
 ```bash
-npm run verify:ai                                                              # 22 local checks (brief prompts, climate, DCF, grounding, edge cases)
-VERIFY_LIVE_URL=https://knight-frank-global-portal.vercel.app npm run verify:ai # + 4 live production API parity checks (26 total)
+npm run verify:ai                                                              # 25 local checks (brief prompts, allocation, stress test, portfolio gap, climate, DCF, grounding)
+VERIFY_LIVE_URL=https://knight-frank-global-portal.vercel.app npm run verify:ai # + 4 live production API parity checks (29 total)
 npx tsc --noEmit                                                               # Strict TypeScript check (0 errors)
 npm run build                                                                  # Full Next.js production build
 ```

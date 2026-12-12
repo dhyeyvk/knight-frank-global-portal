@@ -10,7 +10,7 @@ import { PillButton } from "./PillButton";
 const SHORTCUTS: Array<[string, string]> = [
   ["⌘K / Ctrl+K", "Open Ask Knight Frank AI Advisor"],
   ["/", "Focus opportunities search"],
-  ["J / K", "Next / previous property dossier"],
+  ["J / K or [ / ]", "Next / previous property dossier"],
   ["S", "Shortlist active dossier"],
   ["C", "Toggle compare on active dossier"],
   ["?", "Show keyboard shortcuts"],

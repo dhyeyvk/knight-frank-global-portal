@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { usePortal, useUI, type QueryTelemetry } from "@/lib/store";
 import { downloadICMemo } from "@/lib/ic-pdf";
-import { formatGbpCost, formatLatency } from "@/lib/ai/pricing";
+import { formatGbpCost, formatLatency, type AiEngine } from "@/lib/ai/pricing";
 import { money } from "@/lib/fx";
 import { pct } from "@/lib/format";
 import { CLIENT } from "@/lib/data/client";
@@ -21,6 +21,7 @@ interface Props {
 
 export function ICPanel({ open, onClose, property, ndaSigned }: Props) {
   const log = usePortal((s) => s.log);
+  const aiProvider = usePortal((s) => s.aiProvider ?? "auto");
   const recordAiMetric = useUI((s) => s.recordAiMetric);
   const notify = useUI((s) => s.notify);
 
@@ -28,7 +29,7 @@ export function ICPanel({ open, onClose, property, ndaSigned }: Props) {
   const [riskText, setRiskText] = useState("");
   const [chair, setChair] = useState<ChairDecision | null>(null);
   const [activeVoice, setActiveVoice] = useState<"partner" | "risk" | "chair" | null>(null);
-  const [engine, setEngine] = useState<"gemini" | "local">("local");
+  const [engine, setEngine] = useState<AiEngine>("local");
   const [telemetry, setTelemetry] = useState<QueryTelemetry | null>(null);
   const [running, setRunning] = useState(false);
 
@@ -52,6 +53,7 @@ export function ICPanel({ open, onClose, property, ndaSigned }: Props) {
           propertyId: property.id,
           property: property.publishedLive ? property : undefined,
           ndaSigned,
+          provider: aiProvider,
         }),
       });
       if (!res.ok || !res.body) throw new Error("ic_failed");
@@ -59,7 +61,7 @@ export function ICPanel({ open, onClose, property, ndaSigned }: Props) {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
-      let eng: "gemini" | "local" = "local";
+      let eng: AiEngine = "local";
       let model = "deterministic-ic";
       type UsagePayload = { inputTokens: number; outputTokens: number; totalTokens: number; costUsd: number; costGbp: number };
       let usage: UsagePayload | null = null;
@@ -75,7 +77,7 @@ export function ICPanel({ open, onClose, property, ndaSigned }: Props) {
           if (!line) continue;
           const ev = JSON.parse(line) as Record<string, unknown>;
           if (ev.type === "meta") {
-            eng = ev.engine === "gemini" ? "gemini" : "local";
+            eng = ev.engine === "openai" ? "openai" : ev.engine === "gemini" ? "gemini" : "local";
             model = typeof ev.model === "string" ? ev.model : model;
             setEngine(eng);
           } else if (ev.type === "voice-start") {
@@ -90,7 +92,7 @@ export function ICPanel({ open, onClose, property, ndaSigned }: Props) {
           } else if (ev.type === "chair" && ev.decision) {
             setChair(ev.decision as ChairDecision);
           } else if (ev.type === "done") {
-            eng = ev.engine === "gemini" ? "gemini" : "local";
+            eng = ev.engine === "openai" ? "openai" : ev.engine === "gemini" ? "gemini" : "local";
             model = typeof ev.model === "string" ? ev.model : model;
             setEngine(eng);
             if (ev.usage && typeof ev.usage === "object") usage = ev.usage as UsagePayload;
@@ -118,7 +120,7 @@ export function ICPanel({ open, onClose, property, ndaSigned }: Props) {
       setActiveVoice(null);
       setRunning(false);
     }
-  }, [log, ndaSigned, notify, property, recordAiMetric]);
+  }, [aiProvider, log, ndaSigned, notify, property, recordAiMetric]);
 
   useEffect(() => {
     if (!open) return;
@@ -270,8 +272,8 @@ export function ICPanel({ open, onClose, property, ndaSigned }: Props) {
             <span>All figures grounded in Knight Frank portfolio fact pack | Illustrative sample data</span>
             {telemetry && (
               <span className="tnum">
-                {telemetry.engine === "gemini"
-                  ? `${formatLatency(telemetry.latencyMs)} | ${formatGbpCost(telemetry.costGbp)} est. | ${telemetry.totalTokens.toLocaleString("en-GB")} tok`
+                {telemetry.engine !== "local"
+                  ? `${telemetry.engine === "openai" ? "OpenAI" : "Gemini"} | ${formatLatency(telemetry.latencyMs)} | ${formatGbpCost(telemetry.costGbp)} est. | ${telemetry.totalTokens.toLocaleString("en-GB")} tok`
                   : `${formatLatency(telemetry.latencyMs)} | £0.000 | offline`}
               </span>
             )}

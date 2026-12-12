@@ -3,7 +3,7 @@
 import Image from "next/image";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useScroll, useTransform } from "motion/react";
 import { PlateGL } from "@/components/webgl/PlateGL";
 import { ArchText, KFMark, KFPeriod, KFQuestion, Logo, SampleNote } from "@/components/brand/Brand";
@@ -513,6 +513,14 @@ function ScrollGauge() {
   const y = useTransform(scrollYProgress, [0, 1], ["0%", "100%"]);
   const opacity = useTransform(scrollYProgress, [0.12, 0.22], [0, 1]);
   const [hovered, setHovered] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(0);
+
+  useEffect(() => {
+    return scrollYProgress.on("change", (v) => {
+      const idx = v < 0.22 ? 0 : v < 0.52 ? 1 : v < 0.82 ? 2 : 3;
+      setActiveIdx((prev) => (prev === idx ? prev : idx));
+    });
+  }, [scrollYProgress]);
 
   return (
     <motion.nav
@@ -523,25 +531,32 @@ function ScrollGauge() {
       className="fixed left-[calc(var(--gutter)*0.45)] top-1/2 z-30 hidden -translate-y-1/2 mix-blend-difference lg:block"
     >
       <div className="relative h-[144px] w-px bg-white/35">
-        {CHAPTERS.map((ch) => (
-          <button
-            key={ch.id}
-            type="button"
-            onClick={() => document.getElementById(ch.id)?.scrollIntoView({ behavior: "smooth" })}
-            style={{ top: `${ch.pos}%` }}
-            className="group absolute -left-1.5 flex -translate-y-1/2 items-center gap-2.5 py-1.5 text-left"
-            aria-label={`Jump to ${ch.label}`}
-          >
-            <span className="block h-px w-3 bg-white/75 transition-all group-hover:w-5 group-hover:bg-white" />
-            <span
-              className={`label whitespace-nowrap text-[9.5px] text-white transition-all duration-300 ${
-                hovered ? "translate-x-0 opacity-90" : "pointer-events-none -translate-x-1 opacity-0"
-              }`}
+        {CHAPTERS.map((ch, idx) => {
+          const isCurrent = idx === activeIdx;
+          return (
+            <button
+              key={ch.id}
+              type="button"
+              onClick={() => document.getElementById(ch.id)?.scrollIntoView({ behavior: "smooth" })}
+              style={{ top: `${ch.pos}%` }}
+              className="group absolute -left-1.5 flex -translate-y-1/2 items-center gap-2.5 py-1.5 text-left"
+              aria-label={`Jump to ${ch.label}`}
             >
-              {ch.label}
-            </span>
-          </button>
-        ))}
+              <span
+                className={`block h-px transition-all ${
+                  isCurrent ? "w-5 bg-white" : "w-3 bg-white/55 group-hover:w-5 group-hover:bg-white"
+                }`}
+              />
+              <span
+                className={`label whitespace-nowrap text-[9.5px] text-white transition-all duration-300 ${
+                  hovered ? (isCurrent ? "translate-x-0 opacity-100" : "translate-x-0 opacity-65 hover:opacity-100") : "pointer-events-none -translate-x-1 opacity-0"
+                }`}
+              >
+                {ch.label}
+              </span>
+            </button>
+          );
+        })}
         <motion.span className="pointer-events-none absolute -left-[3px] h-[7px] w-[7px] rounded-full bg-white" style={{ top: y }} />
       </div>
     </motion.nav>

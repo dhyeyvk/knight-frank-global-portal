@@ -7,7 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useAssistant } from "@/lib/useAssistant";
 import { useBook } from "@/lib/repository";
 import { usePortal, useUI } from "@/lib/store";
-import { ADVISORY_PROMPTS, STARTER_SCREENS } from "@/lib/assistant/respond";
+import { ADVISORY_PROMPTS, SHOWCASE_PROMPTS, STARTER_SCREENS } from "@/lib/assistant/respond";
 import { clearConstraint, describe, runFilters, suggestRelaxations, toQuery } from "@/lib/filters";
 import { downloadShortlistBriefing } from "@/lib/briefing-pdf";
 import type { FilterState } from "@/lib/types";
@@ -48,6 +48,7 @@ export function Dock() {
 
   const [q, setQ] = useState("");
   const [thinking, setThinking] = useState(false);
+  const [showShowcase, setShowShowcase] = useState(false);
   const [expandedTurns, setExpandedTurns] = useState<Record<string, boolean>>({});
   const [workingOpen, setWorkingOpen] = useState<Record<string, boolean>>({});
   const input = useRef<HTMLInputElement>(null);
@@ -58,10 +59,10 @@ export function Dock() {
     const p = byId.get(id);
     return !!p && !p.archived;
   }).length;
-  const activeCompareCount = compare.filter((id) => {
-    const p = byId.get(id);
-    return !!p && !p.archived;
-  }).length;
+  const activeCompareItems = compare
+    .map((id) => byId.get(id))
+    .filter((p): p is NonNullable<typeof p> => !!p && !p.archived);
+  const activeCompareCount = activeCompareItems.length;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -178,6 +179,15 @@ export function Dock() {
                     size="sm"
                     onClick={() => (activeCompareCount >= 2 ? setCompareOpen(true) : setOffice("saved"))}
                   >
+                    {activeCompareItems.length > 0 && (
+                      <span className="hidden -space-x-1.5 sm:flex" aria-hidden>
+                        {activeCompareItems.slice(0, 3).map((item) => (
+                          <span key={item.id} className="relative h-4 w-4 overflow-hidden rounded-full ring-1 ring-white/80">
+                            <Image src={item.image} alt="" fill sizes="20px" className="object-cover" />
+                          </span>
+                        ))}
+                      </span>
+                    )}
                     <span className="text-[11px] sm:text-inherit">Compare</span>
                     <span className="tnum font-semibold">{activeCompareCount}</span>
                   </PillButton>
@@ -259,9 +269,18 @@ export function Dock() {
 
                     <div className="space-y-5">
                       <div>
-                        <div className="label mb-2.5 text-stone-500">Quick screens</div>
+                        <div className="mb-2.5 flex items-center justify-between gap-2">
+                          <span className="label text-stone-500">Quick screens</span>
+                          <button
+                            type="button"
+                            onClick={() => setShowShowcase((v) => !v)}
+                            className="text-[11px] font-medium text-crimson transition-opacity hover:opacity-75"
+                          >
+                            {showShowcase ? "Brief prompts" : "Advanced scenarios →"}
+                          </button>
+                        </div>
                         <div className="space-y-2">
-                          {STARTER_SCREENS.map((p) => (
+                          {(showShowcase ? SHOWCASE_PROMPTS : STARTER_SCREENS).map((p) => (
                             <button
                               key={p}
                               onClick={() => submit(p)}
@@ -379,12 +398,12 @@ export function Dock() {
                                 <span
                                   className="tnum text-[10.5px] text-stone-500"
                                   title={
-                                    turn.telemetry.engine === "gemini"
-                                      ? `Model: ${turn.telemetry.model} | Input: ${turn.telemetry.inputTokens.toLocaleString("en-GB")} tok | Output: ${turn.telemetry.outputTokens.toLocaleString("en-GB")} tok | TTFT: ${formatLatency(turn.telemetry.ttftMs)} | Total: ${formatLatency(turn.telemetry.latencyMs)}`
+                                    turn.telemetry.engine !== "local"
+                                      ? `Provider: ${turn.telemetry.engine.toUpperCase()} | Model: ${turn.telemetry.model} | Input: ${turn.telemetry.inputTokens.toLocaleString("en-GB")} tok${turn.telemetry.cachedTokens ? ` (${turn.telemetry.cachedTokens.toLocaleString("en-GB")} cached)` : ""} | Output: ${turn.telemetry.outputTokens.toLocaleString("en-GB")} tok | TTFT: ${formatLatency(turn.telemetry.ttftMs)} | Total: ${formatLatency(turn.telemetry.latencyMs)}`
                                       : `Deterministic engine | TTFT: ${formatLatency(turn.telemetry.ttftMs)} | Total: ${formatLatency(turn.telemetry.latencyMs)}`
                                   }
                                 >
-                                  {turn.telemetry.engine === "gemini"
+                                  {turn.telemetry.engine !== "local"
                                     ? `${formatLatency(turn.telemetry.latencyMs)} | ${formatGbpCost(turn.telemetry.costGbp)} est. | ${turn.telemetry.totalTokens.toLocaleString("en-GB")} tok`
                                     : `${formatLatency(turn.telemetry.latencyMs)} | £0.000`}
                                 </span>
@@ -392,9 +411,121 @@ export function Dock() {
                             </div>
 
                             <div className="space-y-3">
+                              {turn.streaming && a.steps && a.steps.length > 0 && !a.answer && (
+                                <div className="flex flex-wrap items-center gap-1.5 border-l-2 border-crimson/55 bg-plaster/70 px-3 py-2 text-[11.5px] text-steel">
+                                  {a.steps.map((st, si) => (
+                                    <span key={st} className="inline-flex items-center gap-1.5">
+                                      {si > 0 && <span className="text-stone-500">→</span>}
+                                      <span className={si === a.steps!.length - 1 ? "font-medium text-charcoal" : ""}>{st}</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+
                               <p className="text-[13.8px] leading-[1.6] text-charcoal/95">
                                 {a.answer || "Screening matching assets…"}
                               </p>
+
+                              {a.allocation && a.allocation.items.length > 0 && (
+                                <div className="rounded-xl border border-stone/80 bg-plaster/80 p-3">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone/70 pb-2">
+                                    <span className="label text-[9.5px] text-crimson">Capital Allocation Basket</span>
+                                    <span className="tnum text-[11px] font-medium text-charcoal">
+                                      {a.allocation.utilizationPct}% of {a.allocation.budgetFormatted}
+                                    </span>
+                                  </div>
+                                  <div className="mt-2.5 grid grid-cols-3 gap-2">
+                                    <div>
+                                      <div className="label label-light text-[9px] text-stone-500">Deployed</div>
+                                      <div className="figure text-[16px] font-medium text-charcoal">{a.allocation.totalCostFormatted}</div>
+                                    </div>
+                                    <div>
+                                      <div className="label label-light text-[9px] text-stone-500">Blended NIY</div>
+                                      <div className="figure text-[16px] font-medium text-crimson">{a.allocation.blendedNiyPct.toFixed(2)}%</div>
+                                    </div>
+                                    <div>
+                                      <div className="label label-light text-[9px] text-stone-500">Avg WAULT</div>
+                                      <div className="figure text-[16px] font-medium text-charcoal">{a.allocation.blendedWaultYears.toFixed(1)} yrs</div>
+                                    </div>
+                                  </div>
+                                  {a.allocation.regionMix.length > 0 && (
+                                    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-steel">
+                                      {a.allocation.regionMix.map((r) => (
+                                        <span key={r.label}>
+                                          {r.label} <strong className="tnum font-medium text-charcoal">{r.pct}%</strong>
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                  <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-stone/65 pt-2.5">
+                                    {a.allocation.items.length >= 2 && (
+                                      <PillButton
+                                        variant="crimson"
+                                        size="xs"
+                                        onClick={() => {
+                                          setCompare(a.allocation!.items.slice(0, 3).map((x) => x.id));
+                                          setOpen(false);
+                                          setCompareOpen(true);
+                                        }}
+                                      >
+                                        Compare basket →
+                                      </PillButton>
+                                    )}
+                                    <PillButton
+                                      variant="surface"
+                                      size="xs"
+                                      onClick={() => {
+                                        let added = 0;
+                                        for (const it of a.allocation!.items) {
+                                          const prop = byId.get(it.id);
+                                          if (prop && !shortlist.includes(prop.id)) {
+                                            toggleShortlist(prop);
+                                            added++;
+                                          }
+                                        }
+                                        notify("Basket shortlisted", added ? `${added} assets added to shortlist.` : "All basket assets already shortlisted.");
+                                      }}
+                                    >
+                                      Shortlist all
+                                    </PillButton>
+                                  </div>
+                                </div>
+                              )}
+
+                              {a.stressTest && a.stressTest.rows.length > 0 && (
+                                <div className="rounded-xl border border-stone/80 bg-plaster/80 p-3">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone/70 pb-2">
+                                    <span className="label text-[9.5px] text-crimson">
+                                      10-Yr Unlevered IRR Stress ({a.stressTest.exitYieldShiftBps >= 0 ? "+" : ""}
+                                      {a.stressTest.exitYieldShiftBps}bps exit)
+                                    </span>
+                                    {a.stressTest.fxShiftPct !== 0 && (
+                                      <span className="tnum text-[10.5px] text-steel">FX {a.stressTest.fxShiftPct}%</span>
+                                    )}
+                                  </div>
+                                  <div className="mt-2 divide-y divide-stone/60 text-[12px]">
+                                    {a.stressTest.rows.map((row, ri) => (
+                                      <div key={row.id} className="flex items-center justify-between gap-2 py-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            openDossier(row.id);
+                                            setOpen(false);
+                                          }}
+                                          className="truncate text-left font-medium text-charcoal hover:text-crimson"
+                                        >
+                                          {row.name}
+                                        </button>
+                                        <span className="tnum shrink-0">
+                                          <span className="text-steel">{row.baseIrrPct.toFixed(1)}% → </span>
+                                          <strong className={ri === 0 ? "text-crimson" : "text-charcoal"}>{row.stressedIrrPct.toFixed(2)}%</strong>
+                                          <span className="ml-1 text-[10.5px] text-stone-500">({row.irrDeltaBps}bps)</span>
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
 
                               {isLatest && a.tokens.length > 0 && a.kind !== "advisory" && (
                                 <div className="flex flex-wrap items-center gap-1.5">

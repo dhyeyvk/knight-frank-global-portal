@@ -9,11 +9,12 @@ import { CLIENT, PORTFOLIO } from "@/lib/data/client";
 import { ASSET_CLASSES, REGIONS, REGION_LABEL, partnerById } from "@/lib/data/taxonomy";
 import { convert, displayMoney, money, type ReportingCurrency } from "@/lib/fx";
 import { clock, pct, timeAgo } from "@/lib/format";
-import { formatGbpCost, formatLatency } from "@/lib/ai/pricing";
+import { formatGbpCost, formatLatency, type AiProviderPref } from "@/lib/ai/pricing";
 import { recommend } from "@/lib/recommend";
 import { downloadShortlistBriefing } from "@/lib/briefing-pdf";
 import { Logo, SampleNote } from "../brand/Brand";
 import { PillButton, SegmentedPills } from "../ui/PillButton";
+import { RollingNumber } from "../ui/RollingNumber";
 import type { ActivityKind, AssetClassId } from "@/lib/types";
 
 const TABS = [
@@ -156,6 +157,8 @@ function Mandate() {
   const setReporting = usePortal((s) => s.setReporting);
   const presentationMode = usePortal((s) => s.presentationMode);
   const setPresentationMode = usePortal((s) => s.setPresentationMode);
+  const aiProvider = usePortal((s) => s.aiProvider ?? "auto");
+  const setAiProvider = usePortal((s) => s.setAiProvider);
   const resetDemo = usePortal((s) => s.resetDemo);
   const openDossier = useUI((s) => s.openDossier);
   const notify = useUI((s) => s.notify);
@@ -365,20 +368,45 @@ function Mandate() {
         </div>
       </section>
 
-      <section className="flex flex-wrap items-end justify-between gap-4 border-t border-stone/75 pt-6">
-        <div>
-          <div className="label mb-2.5 text-stone-500">Reporting currency</div>
-          <SegmentedPills<ReportingCurrency>
-            layoutId="office-currency"
-            value={reporting}
-            onChange={setReporting}
-            options={[
-              { id: "native", label: "Native" },
-              { id: "GBP", label: "GBP" },
-              { id: "USD", label: "USD" },
-              { id: "EUR", label: "EUR" },
-            ]}
-          />
+      <section className="space-y-5 border-t border-stone/75 pt-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <div className="label mb-2.5 text-stone-500">Reporting currency</div>
+            <SegmentedPills<ReportingCurrency>
+              layoutId="office-currency"
+              value={reporting}
+              onChange={setReporting}
+              options={[
+                { id: "native", label: "Native" },
+                { id: "GBP", label: "GBP" },
+                { id: "USD", label: "USD" },
+                { id: "EUR", label: "EUR" },
+              ]}
+            />
+          </div>
+          <div>
+            <div className="label mb-2.5 text-stone-500">AI Advisor engine</div>
+            <SegmentedPills<AiProviderPref>
+              layoutId="office-ai-provider"
+              value={aiProvider === "openai" ? "auto" : aiProvider}
+              onChange={(p) => {
+                setAiProvider(p);
+                notify(
+                  "AI engine updated",
+                  p === "auto"
+                    ? "OpenAI primary with automatic Gemini failover."
+                    : p === "gemini"
+                      ? "Routed directly to Gemini failover engine."
+                      : "Running local deterministic engine offline.",
+                );
+              }}
+              options={[
+                { id: "auto", label: "OpenAI → Gemini" },
+                { id: "gemini", label: "Gemini" },
+                { id: "local", label: "Offline" },
+              ]}
+            />
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <PillButton
@@ -438,14 +466,16 @@ function Portfolio() {
     <div className="space-y-8">
       <section className="grid grid-cols-2 border-y border-stone/80 sm:grid-cols-4">
         {[
-          ["Valuation", money(totVal, kpiCur)],
-          ["Cost", money(totCost, kpiCur)],
-          ["Net income", money(totInc, kpiCur, { decimals: 1 })],
-          ["Yield", pct((totInc / totVal) * 100)],
-        ].map(([k, v], i) => (
-          <div key={k} className="border-r border-stone/75 py-3 pr-2 last:border-r-0 [&:not(:first-child)]:pl-3">
-            <div className="label label-light text-stone-500">{k}</div>
-            <div className={`figure mt-1 text-[20px] font-medium ${i === 3 ? "text-crimson" : ""}`}>{v}</div>
+          { k: "Valuation", num: totVal, fmt: (n: number) => money(n, kpiCur) },
+          { k: "Cost", num: totCost, fmt: (n: number) => money(n, kpiCur) },
+          { k: "Net income", num: totInc, fmt: (n: number) => money(n, kpiCur, { decimals: 1 }) },
+          { k: "Yield", num: (totInc / totVal) * 100, fmt: (n: number) => pct(n) },
+        ].map((item, i) => (
+          <div key={item.k} className="border-r border-stone/75 py-3 pr-2 last:border-r-0 [&:not(:first-child)]:pl-3">
+            <div className="label label-light text-stone-500">{item.k}</div>
+            <div className={`figure mt-1 text-[20px] font-medium ${i === 3 ? "text-crimson" : ""}`}>
+              <RollingNumber value={item.num} format={item.fmt} />
+            </div>
           </div>
         ))}
       </section>

@@ -3,7 +3,7 @@
 import Image from "next/image";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useMotionValue, useSpring } from "motion/react";
 import { PropertyCard } from "@/components/portal/PropertyCard";
 import { Ruler } from "@/components/ui/Ruler";
 import { PillButton, SegmentedPills } from "@/components/ui/PillButton";
@@ -636,6 +636,12 @@ function Ledger({ results, sort, onSort }: { results: ReturnType<typeof runFilte
   const reporting = usePortal((s) => s.reporting);
   const shortlist = usePortal((s) => s.shortlist);
   const toggleShortlist = usePortal((s) => s.toggleShortlist);
+  const presentationMode = usePortal((s) => s.presentationMode);
+  const [hovered, setHovered] = useState<(typeof results)[number] | null>(null);
+  const rawX = useMotionValue(0);
+  const rawY = useMotionValue(0);
+  const px = useSpring(rawX, { stiffness: 320, damping: 32, mass: 0.4 });
+  const py = useSpring(rawY, { stiffness: 320, damping: 32, mass: 0.4 });
   const H = ({ k, s, right }: { k: string; s?: SortKey; right?: boolean }) => (
     <th className={`label label-light whitespace-nowrap px-3 py-3 font-normal text-stone-500 first:pl-0 last:pr-0 ${right ? "text-right" : "text-left"}`}>
       {s ? (
@@ -664,7 +670,37 @@ function Ledger({ results, sort, onSort }: { results: ReturnType<typeof runFilte
           Export CSV ({results.length}) ↓
         </PillButton>
       </div>
-      <div className="thin-scroll overflow-x-auto rounded-2xl border border-stone/80 bg-limewash/80 px-5 shadow-pill">
+      <div
+        className="thin-scroll relative overflow-x-auto rounded-2xl border border-stone/80 bg-limewash/80 px-5 shadow-pill"
+        onMouseLeave={() => setHovered(null)}
+        onMouseMove={(e) => {
+          if (presentationMode) return;
+          rawX.set(e.clientX + 22);
+          rawY.set(e.clientY - 68);
+        }}
+      >
+      <AnimatePresence>
+        {hovered && !presentationMode && (
+          <motion.div
+            key="ledger-plate-peek"
+            style={{ x: px, y: py }}
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.94 }}
+            transition={{ duration: 0.16, ease: [0.19, 1, 0.22, 1] }}
+            className="pointer-events-none fixed left-0 top-0 z-[55] hidden w-[204px] overflow-hidden rounded-xl border border-stone bg-obsidian shadow-ambient lg:block"
+          >
+            <div className="relative aspect-[16/10] w-full">
+              <Image src={hovered.image} alt="" fill sizes="210px" className="object-cover" />
+              <div className="absolute inset-0 bg-gradient-to-t from-obsidian/70 via-transparent to-transparent" />
+              <div className="absolute bottom-2 left-2.5 right-2.5 flex items-baseline justify-between gap-2 text-limewash">
+                <span className="truncate text-[11px] font-medium">{hovered.city}</span>
+                <span className="tnum text-[11px] font-semibold text-white">{pct(hovered.niy)}</span>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
       <table className="w-full min-w-[780px] border-collapse">
         <thead className="border-b border-stone">
           <tr>
@@ -690,6 +726,7 @@ function Ledger({ results, sort, onSort }: { results: ReturnType<typeof runFilte
                 transition={{ duration: 0.4, delay: Math.min(idx, 10) * 0.025, ease: [0.19, 1, 0.22, 1] }}
                 data-cursor="Dossier"
                 className="dim-item cursor-pointer border-b border-stone/65 last:border-b-0 transition-colors hover:bg-plaster/70"
+                onMouseEnter={() => setHovered(p)}
                 onClick={() => openDossier(p.id)}
               >
                 <td className="py-3.5 pr-3">

@@ -22,6 +22,7 @@ import { displayMoney, money } from "@/lib/fx";
 import { area, coords, pct, years } from "@/lib/format";
 import { downloadIM } from "@/lib/im";
 import { evaluateReverseUnderwriting } from "@/lib/underwrite";
+import { runFilters } from "@/lib/filters";
 import type { Property } from "@/lib/types";
 
 export function Dossier() {
@@ -39,20 +40,41 @@ function DossierView({ p }: { p: Property }) {
   const imAt = usePortal((s) => s.ims[p.id]);
   const shortlisted = usePortal((s) => s.shortlist.includes(p.id));
   const comparing = usePortal((s) => s.compare.includes(p.id));
+  const shortlist = usePortal((s) => s.shortlist);
+  const aiProvider = usePortal((s) => s.aiProvider ?? "auto");
   const { markViewed, signNda, logIm, toggleShortlist, toggleCompare } = usePortal.getState();
   const notify = useUI((s) => s.notify);
+  const filters = useUI((s) => s.filters);
+  const dossierIntent = useUI((s) => s.dossierIntent);
+  const clearDossierIntent = useUI((s) => s.clearDossierIntent);
+  const openDossier = useUI((s) => s.openDossier);
   const { live } = useBook();
   const [dusk, setDusk] = useState(false);
-  const [loupeMode, setLoupeMode] = useState<"structure" | "climate">("structure");
+  const [loupeMode, setLoupeMode] = useState<"structure" | "climate">(dossierIntent?.loupeMode ?? "structure");
   const [crossed, setCrossed] = useState(false);
   const [tab, setTab] = useState<"summary" | "highlights" | "data">("summary");
   const [enquire, setEnquire] = useState(false);
   const [enquiryPreset, setEnquiryPreset] = useState<{ topic?: string; message?: string }>({});
-  const [icOpen, setIcOpen] = useState(false);
+  const [icOpen, setIcOpen] = useState(Boolean(dossierIntent?.openIc));
   const [imBusy, setImBusy] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const partner = partnerById(p.partnerId);
   const unlocked = !p.restricted || !!ndaAt;
+
+  const cohort = useMemo(() => {
+    const filtered = runFilters(live, filters, { shortlist }).results;
+    return filtered.some((x) => x.id === p.id) ? filtered : live;
+  }, [live, filters, shortlist, p.id]);
+  const cohortIdx = cohort.findIndex((x) => x.id === p.id);
+  const prevAsset = cohort.length > 1 && cohortIdx >= 0 ? cohort[(cohortIdx - 1 + cohort.length) % cohort.length] : null;
+  const nextAsset = cohort.length > 1 && cohortIdx >= 0 ? cohort[(cohortIdx + 1) % cohort.length] : null;
+
+  useEffect(() => {
+    if (!dossierIntent) return;
+    if (dossierIntent.loupeMode) setLoupeMode(dossierIntent.loupeMode);
+    if (dossierIntent.openIc) setIcOpen(true);
+    clearDossierIntent();
+  }, [dossierIntent, clearDossierIntent]);
 
   const uw = useMemo(() => evaluateReverseUnderwriting(p), [p]);
   const [uwCommentary, setUwCommentary] = useState<string>(uw.headline);
@@ -66,6 +88,7 @@ function DossierView({ p }: { p: Property }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         fallbackHeadline: uw.headline,
+        provider: aiProvider,
         factPack: {
           asset: p.name,
           city: p.city,
@@ -101,7 +124,12 @@ function DossierView({ p }: { p: Property }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !enquire && !icOpen) close();
+      if (enquire || icOpen) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (e.key === "Escape") close();
+      else if (e.key === "[" && prevAsset) openDossier(prevAsset.id);
+      else if (e.key === "]" && nextAsset) openDossier(nextAsset.id);
     };
     window.addEventListener("keydown", onKey);
     document.documentElement.style.overflow = "hidden";
@@ -110,7 +138,7 @@ function DossierView({ p }: { p: Property }) {
       document.documentElement.style.overflow = "";
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enquire, icOpen]);
+  }, [enquire, icOpen, prevAsset?.id, nextAsset?.id]);
 
   const similar = useMemo(
     () =>
@@ -156,10 +184,37 @@ function DossierView({ p }: { p: Property }) {
     >
       <div ref={scroller} className="thin-scroll h-full overflow-y-auto overflow-x-clip" data-lenis-prevent>
         <div className="sticky top-0 z-30 flex items-center justify-between border-b border-stone bg-limewash/95 px-[var(--gutter)] py-3 backdrop-blur-md">
-          <PillButton variant="soft" size="sm" onClick={close}>
-            <span>←</span>
-            <span>Back</span>
-          </PillButton>
+          <div className="flex items-center gap-2">
+            <PillButton variant="soft" size="sm" onClick={close}>
+              <span>←</span>
+              <span>Back</span>
+            </PillButton>
+            {prevAsset && nextAsset && (
+              <div className="hidden items-center gap-1 rounded-full border border-stone/80 bg-white/80 px-1.5 py-0.5 sm:flex">
+                <button
+                  type="button"
+                  onClick={() => openDossier(prevAsset.id)}
+                  title={`Previous: ${prevAsset.name} ([)`}
+                  aria-label="Previous property"
+                  className="rounded-full px-2 py-0.5 text-[11px] font-medium text-charcoal transition-colors hover:bg-plaster hover:text-crimson"
+                >
+                  ←
+                </button>
+                <span className="tnum px-1 text-[10.5px] text-stone-500">
+                  {String(cohortIdx + 1).padStart(2, "0")}/{String(cohort.length).padStart(2, "0")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openDossier(nextAsset.id)}
+                  title={`Next: ${nextAsset.name} (])`}
+                  aria-label="Next property"
+                  className="rounded-full px-2 py-0.5 text-[11px] font-medium text-charcoal transition-colors hover:bg-plaster hover:text-crimson"
+                >
+                  →
+                </button>
+              </div>
+            )}
+          </div>
 
           <div className="hidden items-center gap-4 md:flex">
             <Logo tone="crimson" height={19} />
